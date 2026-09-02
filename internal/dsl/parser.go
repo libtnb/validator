@@ -1,10 +1,36 @@
 package dsl
 
-// Bound recursion depth and node count so pathological input can't overflow the stack.
-const maxNestingDepth = 10000
-const maxNodes = 50000
+// This file is a recursive-descent parser over the lexer's tokens:
+//
+//	or      = and { "||" and }
+//	and     = unary { "&&" unary }
+//	unary   = "!" unary | primary
+//	primary = leaf | "(" or ")"
+//
+// Nesting depth and node count are bounded so hostile input cannot exhaust
+// the stack or memory.
 
-// Parse builds an AST from a rule expression. Precedence: ! > && > ||, left-associative.
+// Bound recursion depth and node count so pathological input can't overflow the stack.
+const (
+	maxNestingDepth = 10000
+	maxNodes        = 50000
+)
+
+type parser struct {
+	toks  []token
+	pos   int
+	depth int
+	nodes int
+}
+
+// Parse builds an AST from a rule expression. Precedence is ! > && > ||,
+// both binary operators are left-associative, and parentheses group. Rule
+// names are not resolved here, so an unknown rule parses; the compiler
+// rejects it.
+//
+// Returns a *ParseError for a lexing error, an empty expression, an
+// unbalanced parenthesis, a dangling operator, an expression nested deeper
+// than 10000 levels or larger than 50000 nodes.
 func Parse(input string, isRawArg IsRawArgFunc) (Node, error) {
 	toks, err := lex(input, isRawArg)
 	if err != nil {
@@ -19,13 +45,6 @@ func Parse(input string, isRawArg IsRawArgFunc) (Node, error) {
 		return nil, &ParseError{Pos: p.cur().pos, Msg: "unexpected token after expression"}
 	}
 	return node, nil
-}
-
-type parser struct {
-	toks  []token
-	pos   int
-	depth int
-	nodes int
 }
 
 func (p *parser) cur() token { return p.toks[p.pos] }

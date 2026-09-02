@@ -6,16 +6,6 @@ import (
 )
 
 func (vd *Validation) srcLookup(name string) (reflect.Value, bool) {
-	if vd.ssPlan != nil {
-		return structSource{val: vd.ssVal, plan: vd.ssPlan}.lookup(name)
-	}
-	if vd.isVar {
-		// only its own name resolves: cross-field refs miss rather than self-compare
-		if name == varFieldName {
-			return unwrapValue(vd.ssVal), true
-		}
-		return reflect.Value{}, false
-	}
 	if vd.src == nil {
 		return reflect.Value{}, false
 	}
@@ -23,34 +13,20 @@ func (vd *Validation) srcLookup(name string) (reflect.Value, bool) {
 }
 
 func (vd *Validation) rawData() any {
-	if vd.ssPlan != nil {
-		return vd.ssVal.Interface()
+	if vd.src == nil {
+		return nil
 	}
-	if vd.isVar {
-		return valToAny(vd.ssVal)
-	}
-	if vd.src != nil {
-		return vd.src.raw()
-	}
-	return nil
+	return vd.src.raw()
 }
 
-// resolveScoped resolves a cross-field name relative-first, then absolute.
+// resolveScoped resolves a cross-field name relative to scope first (a bare
+// name among a nested field's siblings), then absolutely. Dotted names are
+// already absolute, and a field never resolves to itself.
 func (vd *Validation) resolveScoped(scope, name string) (reflect.Value, bool) {
-	// only nested sources (inline struct or map) get scoping.
-	scoped := vd.ssPlan != nil
-	if !scoped {
-		if _, ok := vd.src.(mapSource); ok {
-			scoped = true
-		}
-	}
-	if scoped {
-		// relative prefix only for a bare name; dotted names are already absolute.
-		if dot := strings.LastIndex(scope, "."); dot >= 0 && !strings.Contains(name, ".") {
-			if s := scope[:dot+1] + name; s != scope { // never self (blocks flat dotted-key self-compare)
-				if v, ok := vd.srcLookup(s); ok {
-					return v, true
-				}
+	if dot := strings.LastIndex(scope, "."); dot >= 0 && !strings.Contains(name, ".") {
+		if s := scope[:dot+1] + name; s != scope {
+			if v, ok := vd.srcLookup(s); ok {
+				return v, true
 			}
 		}
 	}

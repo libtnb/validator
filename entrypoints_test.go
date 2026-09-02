@@ -24,13 +24,13 @@ func TestEmbeddedStructValidated(t *testing.T) {
 	v := MustNew(WithStrictRequired())
 
 	bad := v.MustStruct(User{Name: "x"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() || !bad.Errors().Has("City") {
 		t.Errorf("promoted embedded City should be required, got %v", bad.Errors().All())
 	}
 
 	ok := v.MustStruct(User{Name: "x", embAddr: embAddr{City: "NYC"}})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid embedded should pass: %v", ok.Errors().All())
 	}
@@ -41,7 +41,7 @@ func TestValueScalarValidatable(t *testing.T) {
 	if err := vd.AddRules("value", "min:100"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Fails() {
 		t.Error("MustValue(42) with min:100 should fail")
 	}
@@ -62,7 +62,7 @@ func TestBooleanNamedBool(t *testing.T) {
 	type MyBool bool
 	for _, val := range []any{MyBool(true), MyBool(false)} {
 		v := MustValue(val, "boolean")
-		v.Validate(context.Background())
+		_ = v.Validate(context.Background())
 		if v.Fails() {
 			t.Errorf("a named bool (%v) should pass boolean, got %v", val, v.Errors().All())
 		}
@@ -75,12 +75,12 @@ type namedByteSlice []byte
 // byte-number form that would bypass the blank check.
 func TestNotBlankNamedBytesBypass(t *testing.T) {
 	blank := MustValue(namedByteSlice("   "), "notblank")
-	blank.Validate(context.Background())
+	_ = blank.Validate(context.Background())
 	if !blank.Fails() {
 		t.Error("notblank on a blank named-[]byte must fail")
 	}
 	ok := MustValue(namedByteSlice("abc"), "notblank")
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("notblank on a non-blank named-[]byte should pass, got %v", ok.Errors().All())
 	}
@@ -95,7 +95,7 @@ func TestAsStringMapDeterministic(t *testing.T) {
 		if err := vd.AddRules("1", "in:intval"); err != nil {
 			t.Fatal(err)
 		}
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if i == 0 {
 			first = vd.Fails()
 			continue
@@ -117,7 +117,7 @@ func TestAsStringMapNaNDeterministic(t *testing.T) {
 		if err := vd.AddRules("NaN", "in:aaa"); err != nil {
 			t.Fatal(err)
 		}
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		n := len(vd.Errors().All())
 		if first == -1 {
 			first = n
@@ -137,7 +137,7 @@ func TestJSONLargeIntPrecision(t *testing.T) {
 	}
 	var out T
 	vd := MustJSON(`{"U": 18446744073709551615, "I": 9007199254740993}`, map[string]string{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if err := vd.Bind(&out); err != nil {
 		t.Fatal(err)
 	}
@@ -158,9 +158,9 @@ func TestJSONNumberUniformWithMap(t *testing.T) {
 	// 5.0 must behave like 5, not the text "5.0"
 	for _, rule := range []string{"number", "eq:5", "in:5", "digits:1", "ne:5", "not_in:5"} {
 		j := MustJSON(`{"x":5.0}`, map[string]string{"x": rule})
-		j.Validate(context.Background())
+		_ = j.Validate(context.Background())
 		m := MustMap(map[string]any{"x": 5.0}, map[string]string{"x": rule})
-		m.Validate(context.Background())
+		_ = m.Validate(context.Background())
 		if j.Fails() != m.Fails() {
 			t.Errorf("rule %q: JSON 5.0 fails=%v but Map 5.0 fails=%v (must be uniform)", rule, j.Fails(), m.Fails())
 		}
@@ -168,14 +168,14 @@ func TestJSONNumberUniformWithMap(t *testing.T) {
 
 	// not_in:5 must block JSON 5.0
 	nb := MustJSON(`{"role":5.0}`, map[string]string{"role": "not_in:5"})
-	nb.Validate(context.Background())
+	_ = nb.Validate(context.Background())
 	if !nb.Fails() {
 		t.Error("not_in:5 must block JSON 5.0")
 	}
 
 	// a uint64 above MaxInt64 passes number from JSON, like native uint64
 	big := MustJSON(`{"n":18446744073709551615}`, map[string]string{"n": "number"})
-	big.Validate(context.Background())
+	_ = big.Validate(context.Background())
 	if big.Fails() {
 		t.Errorf("a JSON uint64 above MaxInt64 should pass number, got %v", big.Errors().All())
 	}
@@ -214,7 +214,7 @@ func TestJSONTrailingData(t *testing.T) {
 		}
 	}
 	ok := MustJSON("{\"x\":1}  \n\t", map[string]string{"x": "required"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid JSON with trailing whitespace must be accepted, got %v", ok.Errors().All())
 	}
@@ -226,7 +226,7 @@ func TestMapConcreteValueType(t *testing.T) {
 	if err := vd.AddRules("email", "email"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("email") {
 		t.Errorf("Map over a map[string]string should validate per key, got %v", vd.Errors().All())
 	}
@@ -235,17 +235,17 @@ func TestMapConcreteValueType(t *testing.T) {
 // a whitespace-only string is not numeric 0: numeric rejects it, size rules measure by length.
 func TestWhitespaceNotNumeric(t *testing.T) {
 	num := MustValue("   ", "numeric")
-	num.Validate(context.Background())
+	_ = num.Validate(context.Background())
 	if !num.Fails() {
 		t.Error("numeric must reject a whitespace-only string")
 	}
 	mn := MustValue("   ", "min:3") // 3 runes, sized by length not as numeric 0
-	mn.Validate(context.Background())
+	_ = mn.Validate(context.Background())
 	if mn.Fails() {
 		t.Errorf("min:3 on a 3-space string should pass by length, got %v", mn.Errors().All())
 	}
 	mx := MustValue("   ", "max:1")
-	mx.Validate(context.Background())
+	_ = mx.Validate(context.Background())
 	if !mx.Fails() {
 		t.Error("max:1 on a 3-space string should fail by length")
 	}
@@ -254,7 +254,7 @@ func TestWhitespaceNotNumeric(t *testing.T) {
 // named string types (json.Number) are treated as numeric.
 func TestNamedStringNumeric(t *testing.T) {
 	vd := MustValue(json.Number("42"), "numeric && min:10")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("json.Number(42) should be numeric and >=10, got %v", vd.Errors().All())
 	}
@@ -263,12 +263,12 @@ func TestNamedStringNumeric(t *testing.T) {
 // date/datetime reject whitespace-only strings.
 func TestDateWhitespace(t *testing.T) {
 	d := MustValue("   ", "date")
-	d.Validate(context.Background())
+	_ = d.Validate(context.Background())
 	if !d.Fails() {
 		t.Error("date must reject a whitespace-only string")
 	}
 	dt := MustValue("   ", "datetime:2006-01-02")
-	dt.Validate(context.Background())
+	_ = dt.Validate(context.Background())
 	if !dt.Fails() {
 		t.Error("datetime must reject a whitespace-only string")
 	}
@@ -279,13 +279,13 @@ func TestBooleanNamedString(t *testing.T) {
 	type Status string
 	for _, v := range []Status{"true", "false", "yes", "on", "0", "1"} {
 		vd := MustValue(v, "boolean")
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("boolean(Status(%q)) should pass", v)
 		}
 	}
 	bad := MustValue(Status("maybe"), "boolean")
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("boolean(Status(maybe)) should fail")
 	}
@@ -294,12 +294,12 @@ func TestBooleanNamedString(t *testing.T) {
 // number accepts named string types holding integers (json.Number).
 func TestNumberNamedString(t *testing.T) {
 	ok := MustValue(json.Number("5"), "number")
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("number(json.Number(5)) should pass, got %v", ok.Errors().All())
 	}
 	bad := MustValue(json.Number("3.0"), "number")
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("number(json.Number(3.0)) should fail (not an integer)")
 	}
@@ -310,7 +310,7 @@ func TestDateAcceptsTimeValue(t *testing.T) {
 	now := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, rule := range []string{"date", "datetime", "datetime:2006-01-02"} {
 		vd := MustValue(now, rule)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("%s should accept a time.Time value, got %v", rule, vd.Errors().All())
 		}
@@ -318,7 +318,7 @@ func TestDateAcceptsTimeValue(t *testing.T) {
 	// the zero time is empty, so omitempty skips it
 	var zero time.Time
 	z := MustValue(zero, "date")
-	z.Validate(context.Background())
+	_ = z.Validate(context.Background())
 	if z.Fails() {
 		t.Error("a zero time.Time is empty, so date should skip it (omitempty)")
 	}
@@ -327,7 +327,7 @@ func TestDateAcceptsTimeValue(t *testing.T) {
 // []byte numbers are handled by value (numeric/min/max).
 func TestNumericByteSlice(t *testing.T) {
 	vd := MustValue([]byte("42"), "numeric && min:10")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf(`[]byte("42") should be numeric and >=10, got %v`, vd.Errors().All())
 	}
@@ -345,7 +345,7 @@ func TestMapEndToEnd(t *testing.T) {
 				"name":  "required && (alpha || in:bob,carol)",
 			},
 		)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("expected pass, got %v", vd.Errors().All())
 		}
@@ -359,7 +359,7 @@ func TestMapEndToEnd(t *testing.T) {
 				"age":   "required && numeric",
 			},
 		)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if !vd.Fails() {
 			t.Fatal("expected failure")
 		}
@@ -373,7 +373,7 @@ func TestMapEndToEnd(t *testing.T) {
 			map[string]any{"password": "secret", "password_confirmation": "secret"},
 			map[string]string{"password": "required && confirmed"},
 		)
-		ok.Validate(context.Background())
+		_ = ok.Validate(context.Background())
 		if ok.Fails() {
 			t.Errorf("matching confirmation should pass: %v", ok.Errors().All())
 		}
@@ -382,7 +382,7 @@ func TestMapEndToEnd(t *testing.T) {
 			map[string]any{"password": "secret", "password_confirmation": "different"},
 			map[string]string{"password": "required && confirmed"},
 		)
-		bad.Validate(context.Background())
+		_ = bad.Validate(context.Background())
 		if !bad.Fails() {
 			t.Error("mismatched confirmation should fail")
 		}
@@ -393,7 +393,7 @@ func TestMapEndToEnd(t *testing.T) {
 			map[string]any{"min": 5, "max": 10},
 			map[string]string{"max": "required && gtfield:min"},
 		)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("10 > 5 should pass: %v", vd.Errors().All())
 		}
@@ -401,9 +401,9 @@ func TestMapEndToEnd(t *testing.T) {
 
 	t.Run("idempotent Validate", func(t *testing.T) {
 		vd := v.MustMap(map[string]any{"a": ""}, map[string]string{"a": "required"})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		first := len(vd.Errors().All())
-		vd.Validate(context.Background()) // must not double-add
+		_ = vd.Validate(context.Background()) // must not double-add
 		if len(vd.Errors().All()) != first {
 			t.Error("Validate must be idempotent")
 		}
@@ -414,13 +414,13 @@ func TestJSONAndValues(t *testing.T) {
 	v := MustNew()
 
 	jv := v.MustJSON(`{"email":"a@b.com"}`, map[string]string{"email": "required && email"})
-	jv.Validate(context.Background())
+	_ = jv.Validate(context.Background())
 	if jv.Fails() {
 		t.Errorf("JSON valid email should pass: %v", jv.Errors().All())
 	}
 
 	uv := v.MustValues(map[string][]string{"age": {"42"}}, map[string]string{"age": "required && numeric"})
-	uv.Validate(context.Background())
+	_ = uv.Validate(context.Background())
 	if uv.Fails() {
 		t.Errorf("Values numeric should pass: %v", uv.Errors().All())
 	}
@@ -438,12 +438,12 @@ func TestPackageHelpers(t *testing.T) {
 
 	ctx := context.Background()
 	ok := MustValues(url.Values{"age": {"42"}}, map[string]string{"age": "required && numeric"})
-	ok.Validate(ctx)
+	_ = ok.Validate(ctx)
 	if ok.Fails() {
 		t.Errorf("package Values should pass: %v", ok.Errors().All())
 	}
 	bad := MustValues(url.Values{"age": {"abc"}}, map[string]string{"age": "numeric"})
-	bad.Validate(ctx)
+	_ = bad.Validate(ctx)
 	if !bad.Fails() {
 		t.Error("package Values should fail on a non-numeric value")
 	}

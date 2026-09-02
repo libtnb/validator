@@ -10,22 +10,28 @@ import (
 	"io"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 )
 
-// Validator is a reusable, concurrency-safe factory for validations.
+// Validator compiles rule expressions and produces Validations. It is
+// immutable after New and safe for concurrent use, so share one per
+// configuration (rules, filters, messages, options) rather than constructing
+// one per request. Compiled expressions, struct plans and rules-map plans are
+// cached inside it: the first validation of a type or rule set pays the
+// compilation cost, later ones do not.
 type Validator struct {
 	registry  *registry
-	exprCache *cowCache[*compiled]
-	diveCache *cowCache[diveSplit]
+	exprCache memoCache[*compiled]
+	diveCache memoCache[diveSplit]
 	typeCache sync.Map
 	// rules-map plan caches (see cache.go): L1 by map pointer, L2 by content, Value by expression.
 	rulesPlans     sync.Map
 	rulesPlanCount atomic.Int64
-	contentPlans   *cowCache[*mapPlan]
-	varPlans       *cowCache[*mapPlan]
+	contentPlans   memoCache[*mapPlan]
+	varPlans       memoCache[*mapPlan]
 	builtin        bool
 
 	tagName       string
@@ -41,7 +47,14 @@ type Validator struct {
 	parallel               int
 }
 
-// New creates an immutable Validator.
+// New constructs a Validator from options, applied in order. The built-in
+// rules and filters are registered first unless WithoutBuiltinRules is
+// given, so a custom rule named like a built-in one fails with
+// ErrDuplicateRule.
+//
+// Returns ErrInvalidOption for a nil option or an invalid option argument,
+// ErrInvalidSignature for a malformed rule or filter name, and
+// ErrDuplicateRule or ErrDuplicateFilter for a signature registered twice.
 func New(options ...Option) (*Validator, error) {
 	cfg := config{builtin: true, tagName: "validate"}
 	for i, option := range options {
@@ -55,10 +68,6 @@ func New(options ...Option) (*Validator, error) {
 
 	v := &Validator{
 		registry:               newRegistry(),
-		exprCache:              newCowCache[*compiled](),
-		diveCache:              newCowCache[diveSplit](),
-		contentPlans:           newCowCache[*mapPlan](),
-		varPlans:               newCowCache[*mapPlan](),
 		builtin:                cfg.builtin,
 		tagName:                cfg.tagName,
 		tagNameFunc:            cfg.tagNameFunc,
@@ -94,7 +103,8 @@ func New(options ...Option) (*Validator, error) {
 	return v, nil
 }
 
-// MustNew is New with panic-on-error semantics.
+// MustNew is New for static configuration: it panics with the error New
+// would return.
 func MustNew(options ...Option) *Validator {
 	v, err := New(options...)
 	if err != nil {
@@ -103,8 +113,32 @@ func MustNew(options ...Option) *Validator {
 	return v
 }
 
-// Check eagerly compiles every rule expression reachable from T and reports
-// all invalid tags as one joined error.
+// registerBuiltins installs the package catalog, swapping the required
+// family for its strict variant under WithStrictRequired.
+func (v *Validator) registerBuiltins() error {
+	for _, r := range Rules() {
+		if v.strictRequired {
+			if sf, ok := r.(strictForm); ok {
+				r = sf.withStrict()
+			}
+		}
+		if err := v.registry.addRule(r); err != nil {
+			return err
+		}
+	}
+	for _, f := range Filters() {
+		if err := v.registry.addFilter(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Check compiles every rule expression reachable from struct type T, nested
+// and embedded fields included, and reports each invalid tag as a *RulesError
+// joined into one error. Call it at start-up so a typo in a tag fails there
+// rather than on the first request. T must be a non-pointer struct type; any
+// other type is an error.
 func (v *Validator) Check[T any]() error {
 	t, err := validationStructType[T]("Check")
 	if err != nil {
@@ -113,7 +147,9 @@ func (v *Validator) Check[T any]() error {
 	return v.CheckType(t)
 }
 
-// CheckType is the reflection-oriented form of Check for schema generators.
+// CheckType is Check for a reflect.Type, for schema generators and other
+// callers that discover types at runtime. Pointer types are dereferenced; a
+// nil or non-struct type is an error.
 func (v *Validator) CheckType(t reflect.Type) error {
 	if t == nil {
 		return errors.New("validator: CheckType requires a struct type")
@@ -131,21 +167,32 @@ func (v *Validator) CheckType(t reflect.Type) error {
 	return errors.Join(errs...)
 }
 
-// Struct prepares a struct-tag validation.
+// Struct prepares a Validation whose rules come from data's struct tags. data
+// is a struct or a pointer to one; a nil pointer validates as the zero value,
+// so required fields still fail. Fields are named by their Go name (or by
+// WithTagNameFunc), nested structs use dotted names, embedded structs promote
+// their fields, and a "-" tag excludes a field and its nested fields from
+// validation while keeping them bindable. The type's plan is built once and
+// cached. Nothing is evaluated until Validate.
+//
+// Returns ErrInvalidInput when data is not a struct, and *RulesError values
+// (wrapping ErrInvalidRules) for tags that do not compile.
 func (v *Validator) Struct(data any) (*Validation, error) {
 	vd := newValidation(v, nil)
 	v.attachSource(vd, data)
-	if vd.ssPlan == nil {
+	sp := vd.structPlan()
+	if sp == nil {
 		return nil, fmt.Errorf("%w: Struct requires a struct value", ErrInvalidInput)
 	}
-	if err := compiledFieldsError(vd.ssPlan.execPlan); err != nil {
+	if err := compiledFieldsError(sp.execPlan); err != nil {
 		return nil, err
 	}
-	applyStructTags(vd)
+	vd.attachPlan(sp.rules, sp.execPlan)
 	return vd, nil
 }
 
-// MustStruct is Struct with panic-on-error semantics.
+// MustStruct is Struct with panic-on-error semantics, for inputs whose type
+// and tags are known to be valid.
 func (v *Validator) MustStruct(data any) *Validation {
 	validation, err := v.Struct(data)
 	if err != nil {
@@ -154,8 +201,12 @@ func (v *Validator) MustStruct(data any) *Validation {
 	return validation
 }
 
-// Valid reports whether data passes its struct-tag rules. Rule execution errors
-// are returned separately from an invalid verdict.
+// Valid reports whether data passes its struct-tag rules without building an
+// error collection: it stops at the first failing field and, for built-in
+// rules, allocates nothing, so prefer it when only the verdict matters. It
+// never applies filters. The error is non-nil only when validation could not
+// complete (ErrNilContext, ErrInvalidInput, *RulesError, *RuleError or the
+// context's cancellation cause); false with a nil error is a plain failure.
 func (v *Validator) Valid(ctx context.Context, data any) (bool, error) {
 	if ctx == nil {
 		return false, ErrNilContext
@@ -163,25 +214,33 @@ func (v *Validator) Valid(ctx context.Context, data any) (bool, error) {
 	vd := validationPool.Get().(*Validation)
 	vd.validator = v
 	v.attachSource(vd, data)
-	if vd.ssPlan == nil {
+	sp := vd.structPlan()
+	if sp == nil {
 		vd.reset()
 		validationPool.Put(vd)
 		return false, fmt.Errorf("%w: Valid requires a struct value", ErrInvalidInput)
 	}
-	if err := compiledFieldsError(vd.ssPlan.execPlan); err != nil {
+	if err := compiledFieldsError(sp.execPlan); err != nil {
 		vd.reset()
 		validationPool.Put(vd)
 		return false, err
 	}
-	applyStructTags(vd)
+	vd.attachPlan(sp.rules, sp.execPlan)
 	ok, err := vd.validFast(ctx)
 	vd.reset()
 	validationPool.Put(vd)
 	return ok, err
 }
 
-// Map prepares a Validation for any map type and explicit field expressions.
-// Non-string keys are rendered deterministically.
+// Map prepares a Validation over any map type with explicit field
+// expressions (field name -> expression). Non-string keys are rendered with
+// conv.ToString, and when two keys render the same the survivor is chosen
+// deterministically. Dotted expression names reach into nested maps. The
+// rules map is compiled once and cached by content; it is neither retained
+// nor modified, so it may be a package-level literal.
+//
+// Returns *RulesError values (wrapping ErrInvalidRules) for expressions that
+// do not compile.
 func (v *Validator) Map[M ~map[K]V, K comparable, V any](
 	data M,
 	rules map[string]string,
@@ -206,8 +265,14 @@ func (v *Validator) MustMap[M ~map[K]V, K comparable, V any](data M, rules map[s
 	return validation
 }
 
-// JSON decodes one JSON object and prepares a Validation. It preserves integer
-// precision and rejects duplicate object names and invalid UTF-8.
+// JSON decodes one JSON object and prepares a Validation with explicit field
+// expressions, as Map does. Numbers are decoded as int64, uint64 or float64
+// rather than float64 alone, so large integers keep their precision. The
+// document must be a single object: duplicate names, invalid UTF-8, trailing
+// data and non-object roots are rejected.
+//
+// Returns ErrInvalidInput for malformed or non-object input and *RulesError
+// values (wrapping ErrInvalidRules) for expressions that do not compile.
 func (v *Validator) JSON[Bytes ~[]byte | ~string](
 	data Bytes,
 	rules map[string]string,
@@ -218,7 +283,7 @@ func (v *Validator) JSON[Bytes ~[]byte | ~string](
 	dec.UseNumber()
 	var raw any
 	err := dec.Decode(&raw)
-	trailing := false
+	var trailing bool
 	if err == nil {
 		// Reject trailing data, including a stray close delimiter.
 		var extra json.RawMessage
@@ -253,14 +318,25 @@ func (v *Validator) MustJSON[Bytes ~[]byte | ~string](data Bytes, rules map[stri
 	return validation
 }
 
-// Values prepares a Validation from the first value of each form key.
+// Values prepares a Validation from form or query data with explicit field
+// expressions. A key with one value maps to that string and a key with
+// several values (tags=a&tags=b) maps to a []string, so repeated parameters
+// validate with dive and bind into slice fields. Every value is a string:
+// use numeric, number or boolean rules, or filters such as int, to interpret
+// them.
+//
+// Returns *RulesError values (wrapping ErrInvalidRules) for expressions that
+// do not compile.
 func (v *Validator) Values(data url.Values, rules map[string]string) (*Validation, error) {
 	m := make(map[string]any, len(data))
 	for k, vs := range data {
-		if len(vs) > 0 {
-			m[k] = vs[0]
-		} else {
+		switch len(vs) {
+		case 0:
 			m[k] = ""
+		case 1:
+			m[k] = vs[0]
+		default:
+			m[k] = slices.Clone(vs)
 		}
 	}
 	vd := newValidation(v, mapSource{m: m})
@@ -279,17 +355,20 @@ func (v *Validator) MustValues(data url.Values, rules map[string]string) *Valida
 	return validation
 }
 
-// Value prepares a Validation for one value under the field name "value".
+// Value prepares a Validation for one value under the field name "value",
+// for ad-hoc checks such as a path parameter or a configuration setting.
+// The expression is compiled once and cached. Cross-field rules find no
+// siblings here.
+//
+// Returns *RulesError (wrapping ErrInvalidRules) when rule does not compile.
 func (v *Validator) Value(value any, rule string) (*Validation, error) {
 	vd := newValidation(v, nil)
-	attachVar(vd, value)
+	vd.attachVar(value)
 	mp := v.varPlan(rule)
 	if err := compiledFieldsError(mp.plan); err != nil {
 		return nil, err
 	}
-	vd.rules = mp.rules
-	vd.rulesShared = true
-	vd.srcPlan = mp
+	vd.attachPlan(mp.rules, mp.plan)
 	return vd, nil
 }
 
@@ -300,36 +379,6 @@ func (v *Validator) MustValue(value any, rule string) *Validation {
 		panic(err)
 	}
 	return validation
-}
-
-type funcRule struct {
-	sig string
-	msg string
-	fn  func(*Field) bool
-}
-
-func (r funcRule) Signature() string    { return r.sig }
-func (r funcRule) Passes(f *Field) bool { return r.fn(f) }
-func (r funcRule) Message() string      { return r.msg }
-
-func (v *Validator) registerBuiltins() error {
-	for _, r := range Rules() {
-		// strictRequired swaps required-family rules for their strict variant.
-		if v.strictRequired {
-			if sf, ok := r.(strictForm); ok {
-				r = sf.withStrict()
-			}
-		}
-		if err := v.registry.addRule(r); err != nil {
-			return err
-		}
-	}
-	for _, f := range Filters() {
-		if err := v.registry.addFilter(f); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func validationStructType[T any](operation string) (reflect.Type, error) {
@@ -351,26 +400,15 @@ func validateSignature(kind, sig string) error {
 		c := sig[i]
 		ident := c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && c >= '0' && c <= '9')
 		if !ident {
-			return fmt.Errorf("%w: invalid %s signature %s", ErrInvalidSignature, kind, strconv.Quote(sig))
+			return fmt.Errorf(
+				"%w: invalid %s signature %s",
+				ErrInvalidSignature,
+				kind,
+				strconv.Quote(sig),
+			)
 		}
 	}
 	return nil
-}
-
-// attachVar stores a single value inline (no source boxing, no rules map).
-func attachVar(vd *Validation, value any) {
-	vd.isVar = true
-	if value != nil {
-		vd.ssVal = reflect.ValueOf(value)
-	}
-}
-
-// applyStructTags shares the type's cached rule map read-only; AddRules/RemoveRules copy-on-write before mutating.
-func applyStructTags(vd *Validation) {
-	if vd.ssPlan != nil {
-		vd.rules = vd.ssPlan.rules
-		vd.rulesShared = true
-	}
 }
 
 // applyRules attaches the precompiled plan for a caller rules map; the plan's rules
@@ -384,9 +422,7 @@ func applyRules(vd *Validation, rules map[string]string) error {
 	if err := compiledFieldsError(mp.plan); err != nil {
 		return err
 	}
-	vd.rules = mp.rules
-	vd.rulesShared = true
-	vd.srcPlan = mp
+	vd.attachPlan(mp.rules, mp.plan)
 	return nil
 }
 
@@ -400,6 +436,9 @@ func compiledFieldsError(fields []compiledField) error {
 	return errors.Join(errs...)
 }
 
+// normalizeJSONNumbers replaces json.Number with int64, uint64 or float64 (in
+// that preference) so rules see typed numbers and large integers keep their
+// precision; a number that fits none stays a string.
 func normalizeJSONNumbers(v any) any {
 	switch t := v.(type) {
 	case json.Number:

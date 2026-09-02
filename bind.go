@@ -1,39 +1,21 @@
 package validator
 
 import (
-	"errors"
 	"reflect"
 	"sort"
 
 	"github.com/libtnb/validator/conv"
 )
 
-var (
-	// ErrBindTarget reports an invalid Bind or ValidateAs destination.
-	ErrBindTarget = errors.New("validator: bind requires a non-nil pointer to a non-pointer struct")
-	// ErrBindConversion reports a field conversion failure.
-	ErrBindConversion = errors.New("validator: bind conversion failed")
-	// ErrValidationFailed marks a ValidateAs validation failure.
-	ErrValidationFailed = errors.New("validator: validation failed")
-	// ErrValidated reports a mutation attempted after validation.
-	ErrValidated = errors.New("validator: validation already ran")
-)
+// This file implements Bind and ValidateAs. Values are converted into a
+// detached copy of the destination, field by field along the plan's index
+// paths, and committed with one assignment, so a failing conversion leaves
+// the caller's struct untouched. Conversions go through conv and refuse
+// silent data loss: integer overflow, unparsable strings and nil into a
+// non-nilable kind are errors rather than zero values.
 
-// BindError identifies the field that could not be converted. Binding is
-// atomic, so the destination is unchanged when this error is returned.
-type BindError struct {
-	Field  string
-	Target reflect.Type
-	Value  any
-	Err    error
-}
-
-func (e *BindError) Error() string {
-	return "validator: bind field " + e.Field + " to " + e.Target.String() + ": " + e.Err.Error()
-}
-
-func (e *BindError) Unwrap() error { return e.Err }
-
+// bindInto copies the input into a detached temp and commits it whole, so a
+// conversion failure leaves the destination untouched.
 func (vd *Validation) bindInto(ptr reflect.Value, filtered bool) error {
 	target := ptr.Elem()
 	temp := reflect.New(target.Type()).Elem()
@@ -213,7 +195,8 @@ func (vd *Validation) setReflect(fv reflect.Value, val any, depth int) (bool, er
 			ep := reflect.New(et).Elem()
 			keyWrote, keyErr := vd.setReflect(kp, unwrap(en.k.Interface()), depth+1)
 			valueWrote, valueErr := vd.setReflect(ep, unwrap(en.v.Interface()), depth+1)
-			if keyErr != nil || valueErr != nil || !keyWrote || !valueWrote {
+			entryOK := keyErr == nil && keyWrote && valueErr == nil && valueWrote
+			if !entryOK {
 				return false, ErrBindConversion
 			}
 			out.SetMapIndex(kp, ep)

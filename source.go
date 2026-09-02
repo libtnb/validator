@@ -8,21 +8,53 @@ import (
 	"github.com/libtnb/validator/conv"
 )
 
+// varFieldName is the validation name of a Value input.
 const varFieldName = "value"
 
-// source is a data set for the evaluation core.
+// source is the data set behind a Validation. Each input kind (struct, map,
+// single value) implements it, so the engine resolves names, "sometimes"
+// absence and the root value without knowing which kind it holds.
 type source interface {
+	// lookup resolves a validation name. found is false when the name is not
+	// part of the data set; a found name may still carry an invalid Value
+	// (nil pointer, explicit null).
 	lookup(name string) (reflect.Value, bool)
+	// absent reports whether a "sometimes" rule should skip name entirely.
+	absent(name string) bool
+	// raw returns the complete input, for Field.Root.
 	raw() any
 }
 
+// mapSource backs Map, JSON and Values inputs.
 type mapSource struct{ m map[string]any }
 
 func (s mapSource) lookup(name string) (reflect.Value, bool) {
 	return lookupInMap(s.m, name)
 }
 
+// absent distinguishes a missing key from an explicit null: only the former
+// skips a "sometimes" field.
+func (s mapSource) absent(name string) bool {
+	_, found := lookupInMap(s.m, name)
+	return !found
+}
+
 func (s mapSource) raw() any { return s.m }
+
+// varSource backs Value inputs. Only varFieldName resolves, so cross-field
+// references miss rather than compare the value with itself.
+type varSource struct{ val reflect.Value }
+
+func (s *varSource) lookup(name string) (reflect.Value, bool) {
+	if name != varFieldName {
+		return reflect.Value{}, false
+	}
+	return unwrapValue(s.val), true
+}
+
+func (s *varSource) absent(name string) bool { return name != varFieldName }
+
+func (s *varSource) raw() any { return valToAny(s.val) }
 
 func toValue(v any) reflect.Value {
 	if v == nil {
@@ -64,19 +96,33 @@ func descendDotted(m map[string]any, path string) (any, bool) {
 	return nil, false
 }
 
-// asStringMap returns v as a map[string]any for any map kind (keys stringified).
+// asStringMap returns v as a map[string]any for any map kind. String keys are
+// copied as-is; other key types are rendered, sorted so a collision (int 1 vs
+// string "1") has a deterministic survivor.
 func asStringMap(v any) (map[string]any, bool) {
-	if v == nil {
+	switch m := v.(type) {
+	case nil:
 		return nil, false
-	}
-	if m, ok := v.(map[string]any); ok {
+	case map[string]any:
 		return m, true
+	case map[string]string:
+		out := make(map[string]any, len(m))
+		for k, val := range m {
+			out[k] = val
+		}
+		return out, true
 	}
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Map {
 		return nil, false
 	}
-	// Sort keys so a collision (int 1 vs string "1") has a deterministic survivor.
+	if rv.Type().Key().Kind() == reflect.String {
+		out := make(map[string]any, rv.Len())
+		for it := rv.MapRange(); it.Next(); {
+			out[it.Key().String()] = it.Value().Interface()
+		}
+		return out, true
+	}
 	type kv struct {
 		mapKeyOrder
 		v any

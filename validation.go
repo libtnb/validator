@@ -13,17 +13,25 @@ import (
 
 var validationPool = sync.Pool{New: func() any { return &Validation{} }}
 
-// Validation is one mutable validation configuration and its eventual result.
-// It is not safe for concurrent use. Configure it before Validate; mutations
-// after validation return ErrValidated.
+// Validation is one input together with its rule configuration and, after
+// Validate, its result. Constructors return it with the input's rules
+// attached; AddRules, AddFilters and AddMessages may adjust it until Validate
+// runs, after which they return ErrValidated. Validate runs once and the
+// result is read through Errors, Err and Fails.
+//
+// A Validation is not safe for concurrent use and is meant to serve one
+// request; the Validator behind it is the shareable object.
 type Validation struct {
 	validator *Validator
-	// ssVal/ssPlan: struct source; src: map/JSON sources. A Value input lives
-	// inline in ssVal (isVar).
-	src        source
-	ssVal      reflect.Value
-	ssPlan     *structPlan
-	srcPlan    *mapPlan // precompiled rules-map plan (Map/JSON/Values/Value)
+	// src is the input data set. Struct and single-value inputs live inline
+	// in ss and vs with src pointing at them, so the pooled fast path never
+	// allocates; map-backed inputs box a mapSource.
+	src source
+	ss  structSource
+	vs  varSource
+	// plan is the precompiled execution plan of the shared rules snapshot; it
+	// is authoritative while rulesShared is true.
+	plan       []compiledField
 	rules      map[string]string
 	filters    map[string]string
 	filtered   map[string]any
@@ -32,14 +40,27 @@ type Validation struct {
 	runtimeErr error
 	names      []string
 
-	rulesShared     bool // aliases a cached plan map; copy-on-write before mutation
+	rulesShared     bool // rules and plan alias a cached snapshot; copy-on-write before mutation
 	filtersPrepared bool
 	validated       bool
-	isVar           bool
 }
 
-// Bind atomically writes the original input into dst. T must be a non-pointer
-// struct; on any conversion failure dst is left unchanged.
+func newValidation(v *Validator, src source) *Validation {
+	vd := &Validation{validator: v, src: src}
+	vd.errors.v = v
+	return vd
+}
+
+// Bind writes the raw input into dst without validating. Every field of T
+// that the input names is converted (strings to numbers, booleans and times,
+// []any to typed slices, nested objects to structs), untagged fields
+// included; fields the input does not name keep their value. Binding is
+// atomic: on any failure dst is left exactly as it was. T must be a
+// non-pointer struct type.
+//
+// Returns ErrBindTarget for a nil dst or a non-struct T, and *BindError
+// (wrapping ErrBindConversion) naming the first field that could not be
+// converted.
 func (vd *Validation) Bind[T any](dst *T) error {
 	if _, err := validationStructType[T]("Bind"); err != nil || dst == nil {
 		return ErrBindTarget
@@ -47,8 +68,16 @@ func (vd *Validation) Bind[T any](dst *T) error {
 	return vd.bindInto(reflect.ValueOf(dst), false)
 }
 
-// ValidateAs validates and atomically writes filtered input into dst. It wraps
-// ErrValidationFailed on validation errors and never partially mutates dst.
+// ValidateAs runs Validate and, on success, binds the filtered input into dst
+// like Bind, so trimmed or coerced values are what the caller receives.
+// Nothing is written unless validation and every conversion succeed.
+//
+// Returns ErrBindTarget for a nil dst or a non-struct T (checked before
+// validating); ErrNilContext for a nil ctx; *RuleError or the context's
+// cancellation cause when validation could not complete; *Errors joined with
+// ErrValidationFailed when fields failed, so AsErrors recovers the details;
+// and *BindError when a conversion fails. Binding errors are not field
+// failures and carry no ErrValidationFailed.
 func (vd *Validation) ValidateAs[T any](ctx context.Context, dst *T) error {
 	if _, err := validationStructType[T]("ValidateAs"); err != nil || dst == nil {
 		return ErrBindTarget
@@ -62,8 +91,17 @@ func (vd *Validation) ValidateAs[T any](ctx context.Context, dst *T) error {
 	return vd.bindInto(reflect.ValueOf(dst), true)
 }
 
-// Validate freezes the Validation on its first non-nil-context call and caches
-// that result, including cancellation. Fields run in sorted order.
+// Validate runs filters and rules and records the result. The first call
+// with a non-nil context freezes the Validation: later calls, and Err, return
+// the same result, including one caused by a context that was already done.
+// Fields are evaluated in name order (concurrently above the WithParallel
+// threshold), a "sometimes" field is skipped when absent, and every field
+// and every && operand is evaluated so Errors is complete.
+//
+// Returns ErrNilContext for a nil ctx, the context's cancellation cause when
+// ctx was done before or during evaluation, *Errors when fields failed, and
+// *RuleError when a rule could not complete; the last two may be joined. A
+// nil error means the input passed.
 func (vd *Validation) Validate(ctx context.Context) error {
 	if ctx == nil {
 		return ErrNilContext
@@ -89,16 +127,10 @@ func (vd *Validation) Validate(ctx context.Context) error {
 		}
 	}
 
-	// Fast paths: unmodified sources run their precompiled plans.
+	// Fast path: an unmodified rules snapshot runs its precompiled plan.
 	if vd.rulesShared {
-		if vd.ssPlan != nil {
-			vd.runPlan(ctx, vd.ssPlan.execPlan)
-			return vd.Err()
-		}
-		if vd.srcPlan != nil {
-			vd.runPlan(ctx, vd.srcPlan.plan)
-			return vd.Err()
-		}
+		vd.runPlan(ctx, vd.plan)
+		return vd.Err()
 	}
 
 	names := vd.names[:0]
@@ -122,7 +154,12 @@ func (vd *Validation) Validate(ctx context.Context) error {
 	for _, name := range names {
 		before := len(vd.errors.items)
 		var err error
-		vd.errors.items, err = vd.evalField(ctx, name, vd.rules[name], vd.errors.items)
+		vd.errors.items, err = vd.evalField(
+			ctx,
+			name,
+			vd.rules[name],
+			vd.errors.items,
+		)
 		if err != nil {
 			vd.runtimeErr = errors.Join(vd.runtimeErr, err)
 		}
@@ -133,10 +170,15 @@ func (vd *Validation) Validate(ctx context.Context) error {
 	return vd.Err()
 }
 
-// Errors returns the validation's read-only error collection.
+// Errors returns the collection of field failures. It is empty before
+// Validate and after a passing run. The pointer stays valid for the life of
+// the Validation and its messages reflect AddMessages overrides.
 func (vd *Validation) Errors() *Errors { return &vd.errors }
 
-// Err returns a literal nil on success (no typed-nil trap), else the errors.
+// Err returns the result of Validate as an error: nil when the input passed
+// (a literal nil, never a typed nil), *Errors when fields failed, *RuleError
+// or the cancellation cause when the run could not complete, and the two
+// joined when both apply. Before Validate it is nil.
 func (vd *Validation) Err() error {
 	var validationErr error
 	if len(vd.errors.items) > 0 {
@@ -145,11 +187,41 @@ func (vd *Validation) Err() error {
 	return errors.Join(vd.runtimeErr, validationErr)
 }
 
-// Fails reports whether validation failed or could not be completed.
+// Fails reports whether Validate recorded field failures or could not
+// complete. It is false before Validate.
 func (vd *Validation) Fails() bool {
 	return vd.runtimeErr != nil || len(vd.errors.items) > 0
 }
 
+func (vd *Validation) attachStruct(val reflect.Value, plan *structPlan) {
+	vd.ss = structSource{val: val, plan: plan}
+	vd.src = &vd.ss
+}
+
+// attachVar stores a single value inline (no source boxing, no rules map).
+func (vd *Validation) attachVar(value any) {
+	vd.vs = varSource{}
+	if value != nil {
+		vd.vs.val = reflect.ValueOf(value)
+	}
+	vd.src = &vd.vs
+}
+
+// attachPlan shares a cached rules snapshot read-only; AddRules and
+// RemoveRules copy-on-write before mutating.
+func (vd *Validation) attachPlan(rules map[string]string, plan []compiledField) {
+	vd.rules, vd.plan, vd.rulesShared = rules, plan, true
+}
+
+// structPlan returns the plan of a struct input, or nil for other inputs.
+func (vd *Validation) structPlan() *structPlan {
+	if s, ok := vd.src.(*structSource); ok {
+		return s.plan
+	}
+	return nil
+}
+
+// reset clears a pooled Validation while keeping its grown slices for reuse.
 func (vd *Validation) reset() {
 	items := vd.errors.items[:0]
 	bases := vd.errors.bases[:0]
@@ -182,7 +254,12 @@ func (vd *Validation) validateParallel(ctx context.Context, names []string) {
 			if i >= len(names) {
 				return
 			}
-			results[i].fields, results[i].err = vd.evalField(ctx, names[i], vd.rules[names[i]], nil)
+			results[i].fields, results[i].err = vd.evalField(
+				ctx,
+				names[i],
+				vd.rules[names[i]],
+				nil,
+			)
 		}
 	})
 	for i, result := range results {
@@ -247,10 +324,4 @@ func runWorkers(n int, work func()) {
 	}
 	work()
 	wg.Wait()
-}
-
-func newValidation(v *Validator, src source) *Validation {
-	vd := &Validation{validator: v, src: src}
-	vd.errors.v = v
-	return vd
 }

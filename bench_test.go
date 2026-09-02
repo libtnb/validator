@@ -20,7 +20,7 @@ func BenchmarkStructSuccess(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustStruct(u)
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() {
 			b.Fatal("should pass")
 		}
@@ -35,7 +35,7 @@ func BenchmarkStructFailure(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustStruct(u)
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if !vd.Fails() {
 			b.Fatal("should fail")
 		}
@@ -51,7 +51,7 @@ func BenchmarkMapSuccess(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustMap(data, sigs)
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() {
 			b.Fatal("should pass")
 		}
@@ -65,7 +65,7 @@ func BenchmarkVarSuccess(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustValue("a@b.com", "required && email")
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() {
 			b.Fatal("should pass")
 		}
@@ -81,7 +81,7 @@ func BenchmarkDiving(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustMap(data, sigs)
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() {
 			b.Fatal("should pass")
 		}
@@ -95,7 +95,7 @@ func BenchmarkCompileCold(b *testing.B) {
 	for b.Loop() {
 		v := MustNew()
 		vd := v.MustValue("a@b.com", "required && (email || regex:\"^x\")")
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 	}
 }
 
@@ -124,7 +124,7 @@ func BenchmarkParallelStruct(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		vd := v.MustMap(data, sigs)
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() {
 			b.Fatal("should pass")
 		}

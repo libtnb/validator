@@ -9,6 +9,14 @@ import (
 	"time"
 )
 
+// This file builds and caches the reflection plan of a struct type. A plan
+// flattens the type into name-addressable entries: nested fields get dotted
+// names, embedded fields are promoted like Go selectors (shallower shadows
+// deeper, equal-depth collisions are unreachable), and every field is kept,
+// tagged or not, so cross-field rules and Bind can reach it. Rule-bearing
+// fields are precompiled into a name-sorted execution plan. structSource
+// reads values through the plan's index paths.
+
 var timeType = reflect.TypeFor[time.Time]()
 
 type fieldPlan struct {
@@ -111,21 +119,36 @@ type structSource struct {
 	plan *structPlan
 }
 
-func (s structSource) lookup(name string) (reflect.Value, bool) {
+func (s *structSource) lookup(name string) (reflect.Value, bool) {
 	i, ok := s.plan.byName[name]
 	if !ok {
 		return reflect.Value{}, false
 	}
+	return s.byIndex(s.plan.entries[i].index), true
+}
+
+// byIndex walks a plan index path from the root value; a nil pointer on the
+// way yields an invalid Value.
+func (s *structSource) byIndex(index []int) reflect.Value {
 	fv := s.val
-	for _, idx := range s.plan.entries[i].index {
+	for _, idx := range index {
 		sv, ok := derefToStruct(fv)
 		if !ok {
-			return reflect.Value{}, false
+			return reflect.Value{}
 		}
 		fv = sv.Field(idx)
 	}
-	return getValueV(fv), true
+	return getValueV(fv)
 }
+
+// absent treats a nil pointer as absent: a struct cannot distinguish a missing
+// key from an explicit null.
+func (s *structSource) absent(name string) bool {
+	v, found := s.lookup(name)
+	return !found || !v.IsValid()
+}
+
+func (s *structSource) raw() any { return s.val.Interface() }
 
 func (v *Validator) getStructPlan(t reflect.Type) *structPlan {
 	if c, ok := v.typeCache.Load(t); ok {
@@ -138,7 +161,14 @@ func (v *Validator) getStructPlan(t reflect.Type) *structPlan {
 
 func (v *Validator) buildStructPlan(t reflect.Type) *structPlan {
 	sp := &structPlan{byName: make(map[string]int), ambiguous: map[string]int{}}
-	v.collectFields(t, nil, "", sp, map[reflect.Type]bool{}, false)
+	v.collectFields(
+		t,
+		nil,
+		"",
+		sp,
+		map[reflect.Type]bool{},
+		false,
+	)
 	sp.prune()
 	for _, fp := range sp.entries {
 		if fp.rules != "" {
@@ -231,8 +261,9 @@ func (v *Validator) collectFields(
 		isStruct := ft.Kind() == reflect.Struct && ft != timeType
 		embedded := sf.Anonymous && isStruct
 
-		// skip unexported non-embedded fields unless private-field validation is on
-		if sf.PkgPath != "" && !embedded && !v.privateFieldValidation {
+		// an unexported non-embedded field is invisible unless private-field validation is on
+		hidden := sf.PkgPath != "" && !embedded && !v.privateFieldValidation
+		if hidden {
 			continue
 		}
 		rules := sf.Tag.Get(v.tagName)
@@ -262,25 +293,39 @@ func (v *Validator) collectFields(
 			if sf.PkgPath == "" || v.privateFieldValidation {
 				sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: false})
 			}
-			v.collectFields(ft, idx, prefixName, sp, seen, childSkip)
+			v.collectFields(
+				ft,
+				idx,
+				prefixName,
+				sp,
+				seen,
+				childSkip,
+			)
 			continue
 		}
 
-		if isStruct {
-			if seen[ft] || !v.hasCollectableField(ft, seen) {
-				// recursion cut (self-referential type) or opaque struct (no
-				// reachable subfields, e.g. named time types): a leaf, so Bind
-				// whole-assigns it and byName resolves it.
-				sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: true})
-				continue
-			}
-			// always in the plan, tagged or not: cross-field rules, AddRules and
-			// Bind lookups resolve the struct itself; a rule validates it as a value.
-			sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: false})
-			v.collectFields(ft, idx, fullName, sp, seen, childSkip)
-		} else {
+		if !isStruct {
 			sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: true})
+			continue
 		}
+		if seen[ft] || !v.hasCollectableField(ft, seen) {
+			// recursion cut (self-referential type) or opaque struct (no
+			// reachable subfields, e.g. named time types): a leaf, so Bind
+			// whole-assigns it and byName resolves it.
+			sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: true})
+			continue
+		}
+		// always in the plan, tagged or not: cross-field rules, AddRules and
+		// Bind lookups resolve the struct itself; a rule validates it as a value.
+		sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: false})
+		v.collectFields(
+			ft,
+			idx,
+			fullName,
+			sp,
+			seen,
+			childSkip,
+		)
 	}
 }
 
@@ -298,7 +343,8 @@ func (v *Validator) hasCollectableField(t reflect.Type, seen map[reflect.Type]bo
 		sf := t.Field(i)
 		ft := derefType(sf.Type)
 		embedded := sf.Anonymous && ft.Kind() == reflect.Struct && ft != timeType
-		if sf.PkgPath != "" && !embedded && !v.privateFieldValidation {
+		hidden := sf.PkgPath != "" && !embedded && !v.privateFieldValidation
+		if hidden {
 			continue
 		}
 		if embedded {
@@ -315,8 +361,9 @@ func (v *Validator) hasCollectableField(t reflect.Type, seen map[reflect.Type]bo
 	return false
 }
 
-// attachSource picks the data source: struct via ssVal/ssPlan, else src; a nil
-// struct/map pointer validates as that type's zero value.
+// attachSource picks the data source for data: a struct plan, a string-keyed
+// map, or a single value. A nil struct/map pointer validates as that type's
+// zero value.
 func (v *Validator) attachSource(vd *Validation, data any) {
 	switch d := data.(type) {
 	case nil:
@@ -334,14 +381,14 @@ func (v *Validator) attachSource(vd *Validation, data any) {
 			switch et := derefType(rv.Type()); et.Kind() {
 			case reflect.Struct:
 				if et != timeType {
-					vd.ssVal, vd.ssPlan = reflect.New(et).Elem(), v.getStructPlan(et)
+					vd.attachStruct(reflect.New(et).Elem(), v.getStructPlan(et))
 					return
 				}
 			case reflect.Map:
 				vd.src = mapSource{m: map[string]any{}}
 				return
 			}
-			attachVar(vd, data)
+			vd.attachVar(data)
 			return
 		}
 		rv = rv.Elem()
@@ -354,7 +401,7 @@ func (v *Validator) attachSource(vd *Validation, data any) {
 			addr.Set(rv)
 			rv = addr
 		}
-		vd.ssVal, vd.ssPlan = rv, v.getStructPlan(rv.Type())
+		vd.attachStruct(rv, v.getStructPlan(rv.Type()))
 		return
 	case reflect.Map:
 		if m, ok := asStringMap(rv.Interface()); ok {
@@ -362,7 +409,7 @@ func (v *Validator) attachSource(vd *Validation, data any) {
 			return
 		}
 	}
-	attachVar(vd, data)
+	vd.attachVar(data)
 }
 
 // derefType follows pointer layers to the underlying type; bounded against type P *P.

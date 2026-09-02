@@ -4,7 +4,13 @@ import (
 	"strings"
 )
 
-// AddMessages overrides message templates for this validation.
+// AddMessages overrides failure templates for this Validation only, keyed by
+// "field.rule" or "rule" as in WithMessages, and takes precedence over the
+// Validator's messages and translations. Overrides also apply to failures
+// already recorded, since messages are resolved on read. An empty map is a
+// no-op.
+//
+// Returns ErrValidated after Validate has run.
 func (vd *Validation) AddMessages(messages map[string]string) error {
 	if err := vd.ensureMutable(); err != nil {
 		return err
@@ -22,7 +28,12 @@ func (v *Validator) resolveMessage(e FieldError, base string, override map[strin
 	suffix := strings.TrimPrefix(e.Field, base)
 	tmpl := e.Message
 	if e.Rule != "" {
-		if t, ok := v.lookupTemplate(override, e.Field, base, e.Rule); ok {
+		if t, ok := v.lookupTemplate(
+			override,
+			e.Field,
+			base,
+			e.Rule,
+		); ok {
 			tmpl = t
 		}
 	}
@@ -138,7 +149,7 @@ func placeholderIndex(s string) (int, bool) {
 	if s == "" {
 		return 0, false
 	}
-	n := 0
+	var n int
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
 			return 0, false

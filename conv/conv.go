@@ -1,5 +1,9 @@
-// Package conv converts common Go values. Overflow and non-finite numbers
-// return errors; float-to-integer conversion truncates toward zero.
+// Package conv converts loosely typed input (form strings, decoded JSON,
+// named scalar types) into Go values without silent data loss: overflow,
+// non-finite floats and unparsable strings return errors wrapping ErrConvert,
+// and float-to-integer conversion truncates toward zero. The validator
+// package uses it for filters, binding and value rendering; it has no other
+// dependencies and is safe for concurrent use.
 package conv
 
 import (
@@ -18,10 +22,15 @@ const maxPtrDepth = 32
 // maxRenderNodes bounds the value-cycle/size check in renderable.
 const maxRenderNodes = 100000
 
-// ErrConvert is the base error for a failed conversion.
+// ErrConvert is wrapped by every conversion error, so errors.Is(err,
+// ErrConvert) matches any failure; the message names the value and target.
 var ErrConvert = errors.New("conv: cannot convert value")
 
-// DefaultTimeLayouts are tried in order by ToTime when no layout is given.
+// DefaultTimeLayouts are tried in order by ToTime when no layout is given:
+// RFC 3339 with and without fractional seconds, then common date-time, date
+// and time-only forms. Replace or reorder the slice at start-up to change the
+// accepted formats; it is read on every call, so it must not be modified
+// while conversions run.
 var DefaultTimeLayouts = []string{
 	time.RFC3339Nano,
 	time.RFC3339,
@@ -32,10 +41,19 @@ var DefaultTimeLayouts = []string{
 	"15:04:05",
 }
 
-// ToString converts v to its string representation; pointers are dereferenced (nil yields "").
+// ToString renders v as text for comparison, messages and error keys:
+// strings and []byte as-is, numbers in their shortest exact form, a
+// fmt.Stringer or error through its method, and anything else with %v.
+// Pointers are dereferenced, nil renders as "", and a panicking String or a
+// cyclic value renders as "<unprintable value>" rather than crashing.
 func ToString(v any) string { return toString(v, 0) }
 
-// ToInt converts v to an int64; overflow/non-finite error, floats truncate toward zero.
+// ToInt converts a number, bool, string or []byte to int64. Floats and float
+// strings truncate toward zero; nil and a blank string are 0. Named types
+// convert through their underlying kind.
+//
+// Returns an error wrapping ErrConvert for unsigned values above MaxInt64,
+// non-finite floats, out-of-range strings and unsupported types.
 func ToInt(v any) (int64, error) {
 	switch n := v.(type) {
 	case nil:
@@ -92,7 +110,12 @@ func ToInt(v any) (int64, error) {
 	}
 }
 
-// ToUint converts v to a uint64; negative/overflow/non-finite error, floats truncate toward zero.
+// ToUint converts a number, bool, string or []byte to uint64. Floats and
+// float strings truncate toward zero; nil and a blank string are 0. Named
+// types convert through their underlying kind.
+//
+// Returns an error wrapping ErrConvert for negative values, non-finite
+// floats, out-of-range strings and unsupported types.
 func ToUint(v any) (uint64, error) {
 	switch n := v.(type) {
 	case nil:
@@ -140,7 +163,11 @@ func ToUint(v any) (uint64, error) {
 	}
 }
 
-// ToFloat converts v to a float64; non-finite results (NaN/Inf) are rejected.
+// ToFloat converts a number, bool, string or []byte to float64; nil and a
+// blank string are 0. Named types convert through their underlying kind.
+//
+// Returns an error wrapping ErrConvert for NaN or infinite input, strings
+// that do not parse as a Go float literal, and unsupported types.
 func ToFloat(v any) (float64, error) {
 	switch n := v.(type) {
 	case nil:
@@ -188,7 +215,12 @@ func ToFloat(v any) (float64, error) {
 	}
 }
 
-// ToBool converts v to a bool; truthy/falsy strings are accepted, numbers are true when non-zero.
+// ToBool converts a bool, string, []byte or number to bool: strings through
+// ParseBool, numbers as non-zero, nil as false. Named types convert through
+// their underlying kind.
+//
+// Returns an error wrapping ErrConvert for unrecognized strings and
+// unsupported types.
 func ToBool(v any) (bool, error) {
 	switch b := v.(type) {
 	case nil:
@@ -233,7 +265,11 @@ func ToBool(v any) (bool, error) {
 	}
 }
 
-// ParseBool parses the usual truthy/falsy tokens (case-insensitive, trimmed); unknown input errors.
+// ParseBool parses the form-style boolean tokens, case-insensitively and
+// after trimming whitespace: "1", "t", "true", "yes", "y" and "on" are true;
+// "", "0", "f", "false", "no", "n" and "off" are false.
+//
+// Returns an error wrapping ErrConvert for any other input.
 func ParseBool(s string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "1", "t", "true", "yes", "y", "on":
@@ -245,7 +281,14 @@ func ParseBool(s string) (bool, error) {
 	}
 }
 
-// ToTime converts v to a time.Time (integers are Unix seconds); results are UTC so all paths agree.
+// ToTime converts a time.Time, string, []byte or integer (Unix seconds) to
+// a time.Time in UTC, so values from different sources compare consistently.
+// Strings are parsed with layouts, or DefaultTimeLayouts when none are given;
+// nil and a blank string yield the zero time with no error, which callers
+// must treat as absent rather than as year 1.
+//
+// Returns an error wrapping ErrConvert when no layout matches or the type is
+// unsupported.
 func ToTime(v any, layouts ...string) (time.Time, error) {
 	switch t := v.(type) {
 	case nil:
@@ -306,9 +349,19 @@ func toString(v any, depth int) string {
 	case uint64:
 		return strconv.FormatUint(s, 10)
 	case float32:
-		return strconv.FormatFloat(float64(s), 'f', -1, 32)
+		return strconv.FormatFloat(
+			float64(s),
+			'f',
+			-1,
+			32,
+		)
 	case float64:
-		return strconv.FormatFloat(s, 'f', -1, 64)
+		return strconv.FormatFloat(
+			s,
+			'f',
+			-1,
+			64,
+		)
 	case fmt.Stringer:
 		if isNilPointer(s) { // nil *T with a deref-ing String() would panic
 			return ""
@@ -424,7 +477,9 @@ func underlying(v any) (any, bool) {
 }
 
 func floatToInt(f float64) (int64, error) {
-	if math.IsNaN(f) || math.IsInf(f, 0) || f >= float64(math.MaxInt64) || f < float64(math.MinInt64) {
+	finite := !math.IsNaN(f) && !math.IsInf(f, 0)
+	inRange := f < float64(math.MaxInt64) && f >= float64(math.MinInt64)
+	if !finite || !inRange {
 		return 0, fmt.Errorf("%w: %v out of int64 range", ErrConvert, f)
 	}
 	return int64(f), nil
@@ -457,7 +512,9 @@ func intToUint(i int64) (uint64, error) {
 }
 
 func floatToUint(f float64) (uint64, error) {
-	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= float64(math.MaxUint64) {
+	finite := !math.IsNaN(f) && !math.IsInf(f, 0)
+	inRange := f >= 0 && f < float64(math.MaxUint64)
+	if !finite || !inRange {
 		return 0, fmt.Errorf("%w: %v out of uint64 range", ErrConvert, f)
 	}
 	return uint64(f), nil

@@ -78,6 +78,39 @@ var (
 	_ Rule = (*cidrRule)(nil)
 	_ Rule = (*cidrv4Rule)(nil)
 	_ Rule = (*cidrv6Rule)(nil)
+
+	_ leafCompiler = (*emailRule)(nil)
+	_ leafCompiler = (*urlRule)(nil)
+	_ leafCompiler = (*uriRule)(nil)
+	_ leafCompiler = (*uuidRule)(nil)
+	_ leafCompiler = (*ipRule)(nil)
+	_ leafCompiler = (*ipv4Rule)(nil)
+	_ leafCompiler = (*ipv6Rule)(nil)
+	_ leafCompiler = (*jsonRule)(nil)
+	_ leafCompiler = (*base64Rule)(nil)
+	_ leafCompiler = (*macRule)(nil)
+	_ leafCompiler = (*hostnameRule)(nil)
+	_ leafCompiler = (*fqdnRule)(nil)
+	_ leafCompiler = (*dateRule)(nil)
+	_ leafCompiler = (*regexRule)(nil)
+	_ leafCompiler = (*notRegexRule)(nil)
+	_ leafCompiler = (*e164Rule)(nil)
+	_ leafCompiler = (*semverRule)(nil)
+	_ leafCompiler = (*ulidRule)(nil)
+	_ leafCompiler = (*jwtRule)(nil)
+	_ leafCompiler = (*hexColorRule)(nil)
+	_ leafCompiler = (*latitudeRule)(nil)
+	_ leafCompiler = (*longitudeRule)(nil)
+	_ leafCompiler = (*timezoneRule)(nil)
+	_ leafCompiler = (*luhnRule)(nil)
+	_ leafCompiler = (*creditCardRule)(nil)
+	_ leafCompiler = (*portRule)(nil)
+	_ leafCompiler = (*cidrRule)(nil)
+	_ leafCompiler = (*cidrv4Rule)(nil)
+	_ leafCompiler = (*cidrv6Rule)(nil)
+
+	_ argChecker = (*regexRule)(nil)
+	_ argChecker = (*notRegexRule)(nil)
 )
 
 type emailRule struct{}
@@ -88,6 +121,8 @@ func (r *emailRule) Passes(f *Field) bool { return stringFormat(f, is.Email) }
 
 func (r *emailRule) Message() string { return "The {field} must be a valid email address." }
 
+func (r *emailRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type urlRule struct{}
 
 func (r *urlRule) Signature() string { return "url" }
@@ -95,6 +130,8 @@ func (r *urlRule) Signature() string { return "url" }
 func (r *urlRule) Passes(f *Field) bool { return stringFormat(f, is.URL) }
 
 func (r *urlRule) Message() string { return "The {field} must be a valid URL." }
+
+func (r *urlRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type uriRule struct{}
 
@@ -104,6 +141,8 @@ func (r *uriRule) Passes(f *Field) bool { return stringFormat(f, is.URI) }
 
 func (r *uriRule) Message() string { return "The {field} must be a valid URI." }
 
+func (r *uriRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type uuidRule struct{}
 
 func (r *uuidRule) Signature() string { return "uuid" }
@@ -111,6 +150,8 @@ func (r *uuidRule) Signature() string { return "uuid" }
 func (r *uuidRule) Passes(f *Field) bool { return stringFormat(f, is.UUID) }
 
 func (r *uuidRule) Message() string { return "The {field} must be a valid UUID." }
+
+func (r *uuidRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type ipRule struct{}
 
@@ -120,6 +161,8 @@ func (r *ipRule) Passes(f *Field) bool { return stringFormat(f, is.IP) }
 
 func (r *ipRule) Message() string { return "The {field} must be a valid IP address." }
 
+func (r *ipRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type ipv4Rule struct{}
 
 func (r *ipv4Rule) Signature() string { return "ipv4" }
@@ -127,6 +170,8 @@ func (r *ipv4Rule) Signature() string { return "ipv4" }
 func (r *ipv4Rule) Passes(f *Field) bool { return stringFormat(f, is.IPv4) }
 
 func (r *ipv4Rule) Message() string { return "The {field} must be a valid IPv4 address." }
+
+func (r *ipv4Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type ipv6Rule struct{}
 
@@ -136,6 +181,8 @@ func (r *ipv6Rule) Passes(f *Field) bool { return stringFormat(f, is.IPv6) }
 
 func (r *ipv6Rule) Message() string { return "The {field} must be a valid IPv6 address." }
 
+func (r *ipv6Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type jsonRule struct{}
 
 func (r *jsonRule) Signature() string { return "json" }
@@ -143,6 +190,8 @@ func (r *jsonRule) Signature() string { return "json" }
 func (r *jsonRule) Passes(f *Field) bool { return stringFormat(f, is.JSON) }
 
 func (r *jsonRule) Message() string { return "The {field} must be a valid JSON string." }
+
+func (r *jsonRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type base64Rule struct{}
 
@@ -152,6 +201,8 @@ func (r *base64Rule) Passes(f *Field) bool { return stringFormat(f, is.Base64) }
 
 func (r *base64Rule) Message() string { return "The {field} must be a valid base64 string." }
 
+func (r *base64Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type macRule struct{}
 
 func (r *macRule) Signature() string { return "mac" }
@@ -159,6 +210,8 @@ func (r *macRule) Signature() string { return "mac" }
 func (r *macRule) Passes(f *Field) bool { return stringFormat(f, is.MAC) }
 
 func (r *macRule) Message() string { return "The {field} must be a valid MAC address." }
+
+func (r *macRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type hostnameRule struct{}
 
@@ -168,6 +221,22 @@ func (r *hostnameRule) Passes(f *Field) bool { return stringFormat(f, is.Hostnam
 
 func (r *hostnameRule) Message() string { return "The {field} must be a valid hostname." }
 
+func (r *hostnameRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
+type fqdnRule struct{}
+
+func (r *fqdnRule) Signature() string { return "fqdn" }
+
+func (r *fqdnRule) Passes(f *Field) bool { return stringFormat(f, is.FQDN) }
+
+func (r *fqdnRule) Message() string {
+	return "The {field} must be a valid fully qualified domain name."
+}
+
+func (r *fqdnRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
+// datetimeRule accepts a time.Time or a string parsing with the optional
+// layout argument, else any conv.DefaultTimeLayouts layout.
 type datetimeRule struct{}
 
 func (r *datetimeRule) Signature() string { return "datetime" }
@@ -193,6 +262,8 @@ func (r *dateRule) Passes(f *Field) bool { return parsesAsTime(f) }
 
 func (r *dateRule) Message() string { return "The {field} must be a valid date." }
 
+func (r *dateRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type regexRule struct{}
 
 func (r *regexRule) Signature() string { return "regex" }
@@ -204,6 +275,10 @@ func (r *regexRule) CheckArgs(args []string) error { return checkRegexArg(args) 
 
 func (r *regexRule) Message() string { return "The {field} format is invalid." }
 
+func (r *regexRule) compilePasses(args []string) func(*Field) bool {
+	return compiledRegexMatch(args, true)
+}
+
 type notRegexRule struct{}
 
 func (r *notRegexRule) Signature() string { return "not_regex" }
@@ -214,14 +289,8 @@ func (r *notRegexRule) CheckArgs(args []string) error { return checkRegexArg(arg
 
 func (r *notRegexRule) Message() string { return "The {field} format is invalid." }
 
-type fqdnRule struct{}
-
-func (r *fqdnRule) Signature() string { return "fqdn" }
-
-func (r *fqdnRule) Passes(f *Field) bool { return stringFormat(f, is.FQDN) }
-
-func (r *fqdnRule) Message() string {
-	return "The {field} must be a valid fully qualified domain name."
+func (r *notRegexRule) compilePasses(args []string) func(*Field) bool {
+	return compiledRegexMatch(args, false)
 }
 
 type e164Rule struct{}
@@ -232,6 +301,8 @@ func (r *e164Rule) Passes(f *Field) bool { return stringFormat(f, is.E164) }
 
 func (r *e164Rule) Message() string { return "The {field} must be a valid E.164 phone number." }
 
+func (r *e164Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type semverRule struct{}
 
 func (r *semverRule) Signature() string { return "semver" }
@@ -239,6 +310,8 @@ func (r *semverRule) Signature() string { return "semver" }
 func (r *semverRule) Passes(f *Field) bool { return stringFormat(f, is.Semver) }
 
 func (r *semverRule) Message() string { return "The {field} must be a valid semantic version." }
+
+func (r *semverRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type ulidRule struct{}
 
@@ -248,6 +321,8 @@ func (r *ulidRule) Passes(f *Field) bool { return stringFormat(f, is.ULID) }
 
 func (r *ulidRule) Message() string { return "The {field} must be a valid ULID." }
 
+func (r *ulidRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type jwtRule struct{}
 
 func (r *jwtRule) Signature() string { return "jwt" }
@@ -255,6 +330,8 @@ func (r *jwtRule) Signature() string { return "jwt" }
 func (r *jwtRule) Passes(f *Field) bool { return stringFormat(f, is.JWT) }
 
 func (r *jwtRule) Message() string { return "The {field} must be a valid JWT." }
+
+func (r *jwtRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type hexColorRule struct{}
 
@@ -264,6 +341,8 @@ func (r *hexColorRule) Passes(f *Field) bool { return stringFormat(f, is.HexColo
 
 func (r *hexColorRule) Message() string { return "The {field} must be a valid hex color." }
 
+func (r *hexColorRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type latitudeRule struct{}
 
 func (r *latitudeRule) Signature() string { return "latitude" }
@@ -271,6 +350,8 @@ func (r *latitudeRule) Signature() string { return "latitude" }
 func (r *latitudeRule) Passes(f *Field) bool { return stringFormat(f, is.Latitude) }
 
 func (r *latitudeRule) Message() string { return "The {field} must be a valid latitude." }
+
+func (r *latitudeRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type longitudeRule struct{}
 
@@ -280,6 +361,8 @@ func (r *longitudeRule) Passes(f *Field) bool { return stringFormat(f, is.Longit
 
 func (r *longitudeRule) Message() string { return "The {field} must be a valid longitude." }
 
+func (r *longitudeRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type timezoneRule struct{}
 
 func (r *timezoneRule) Signature() string { return "timezone" }
@@ -287,6 +370,8 @@ func (r *timezoneRule) Signature() string { return "timezone" }
 func (r *timezoneRule) Passes(f *Field) bool { return stringFormat(f, is.TimeZone) }
 
 func (r *timezoneRule) Message() string { return "The {field} must be a valid time zone." }
+
+func (r *timezoneRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type luhnRule struct{}
 
@@ -296,6 +381,8 @@ func (r *luhnRule) Passes(f *Field) bool { return stringFormat(f, is.Luhn) }
 
 func (r *luhnRule) Message() string { return "The {field} must pass the Luhn check." }
 
+func (r *luhnRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type creditCardRule struct{}
 
 func (r *creditCardRule) Signature() string { return "credit_card" }
@@ -304,6 +391,9 @@ func (r *creditCardRule) Passes(f *Field) bool { return stringFormat(f, is.Credi
 
 func (r *creditCardRule) Message() string { return "The {field} must be a valid credit card number." }
 
+func (r *creditCardRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
+// portRule: an integer-valued number or numeric string in 1..65535.
 type portRule struct{}
 
 func (r *portRule) Signature() string { return "port" }
@@ -319,6 +409,8 @@ func (r *portRule) Passes(f *Field) bool {
 
 func (r *portRule) Message() string { return "The {field} must be a valid port number." }
 
+func (r *portRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type cidrRule struct{}
 
 func (r *cidrRule) Signature() string { return "cidr" }
@@ -326,6 +418,8 @@ func (r *cidrRule) Signature() string { return "cidr" }
 func (r *cidrRule) Passes(f *Field) bool { return stringFormat(f, is.CIDR) }
 
 func (r *cidrRule) Message() string { return "The {field} must be a valid CIDR notation." }
+
+func (r *cidrRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type cidrv4Rule struct{}
 
@@ -335,6 +429,8 @@ func (r *cidrv4Rule) Passes(f *Field) bool { return stringFormat(f, is.CIDRv4) }
 
 func (r *cidrv4Rule) Message() string { return "The {field} must be a valid IPv4 CIDR notation." }
 
+func (r *cidrv4Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type cidrv6Rule struct{}
 
 func (r *cidrv6Rule) Signature() string { return "cidrv6" }
@@ -343,63 +439,7 @@ func (r *cidrv6Rule) Passes(f *Field) bool { return stringFormat(f, is.CIDRv6) }
 
 func (r *cidrv6Rule) Message() string { return "The {field} must be a valid IPv6 CIDR notation." }
 
-var (
-	_ leafCompiler = (*emailRule)(nil)
-	_ leafCompiler = (*urlRule)(nil)
-	_ leafCompiler = (*uriRule)(nil)
-	_ leafCompiler = (*uuidRule)(nil)
-	_ leafCompiler = (*ipRule)(nil)
-	_ leafCompiler = (*ipv4Rule)(nil)
-	_ leafCompiler = (*ipv6Rule)(nil)
-	_ leafCompiler = (*jsonRule)(nil)
-	_ leafCompiler = (*base64Rule)(nil)
-	_ leafCompiler = (*macRule)(nil)
-	_ leafCompiler = (*hostnameRule)(nil)
-	_ leafCompiler = (*fqdnRule)(nil)
-	_ leafCompiler = (*dateRule)(nil)
-	_ leafCompiler = (*e164Rule)(nil)
-	_ leafCompiler = (*semverRule)(nil)
-	_ leafCompiler = (*ulidRule)(nil)
-	_ leafCompiler = (*jwtRule)(nil)
-	_ leafCompiler = (*hexColorRule)(nil)
-	_ leafCompiler = (*latitudeRule)(nil)
-	_ leafCompiler = (*longitudeRule)(nil)
-	_ leafCompiler = (*timezoneRule)(nil)
-	_ leafCompiler = (*luhnRule)(nil)
-	_ leafCompiler = (*creditCardRule)(nil)
-	_ leafCompiler = (*portRule)(nil)
-	_ leafCompiler = (*cidrRule)(nil)
-	_ leafCompiler = (*cidrv4Rule)(nil)
-	_ leafCompiler = (*cidrv6Rule)(nil)
-)
-
-func (r *emailRule) compilePasses([]string) func(*Field) bool      { return r.Passes }
-func (r *urlRule) compilePasses([]string) func(*Field) bool        { return r.Passes }
-func (r *uriRule) compilePasses([]string) func(*Field) bool        { return r.Passes }
-func (r *uuidRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *ipRule) compilePasses([]string) func(*Field) bool         { return r.Passes }
-func (r *ipv4Rule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *ipv6Rule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *jsonRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *base64Rule) compilePasses([]string) func(*Field) bool     { return r.Passes }
-func (r *macRule) compilePasses([]string) func(*Field) bool        { return r.Passes }
-func (r *hostnameRule) compilePasses([]string) func(*Field) bool   { return r.Passes }
-func (r *fqdnRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *dateRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *e164Rule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *semverRule) compilePasses([]string) func(*Field) bool     { return r.Passes }
-func (r *ulidRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *jwtRule) compilePasses([]string) func(*Field) bool        { return r.Passes }
-func (r *hexColorRule) compilePasses([]string) func(*Field) bool   { return r.Passes }
-func (r *latitudeRule) compilePasses([]string) func(*Field) bool   { return r.Passes }
-func (r *longitudeRule) compilePasses([]string) func(*Field) bool  { return r.Passes }
-func (r *timezoneRule) compilePasses([]string) func(*Field) bool   { return r.Passes }
-func (r *luhnRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *creditCardRule) compilePasses([]string) func(*Field) bool { return r.Passes }
-func (r *portRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *cidrRule) compilePasses([]string) func(*Field) bool       { return r.Passes }
-func (r *cidrv4Rule) compilePasses([]string) func(*Field) bool     { return r.Passes }
-func (r *cidrv6Rule) compilePasses([]string) func(*Field) bool     { return r.Passes }
+func (r *cidrv6Rule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 func stringFormat(f *Field, ok func(string) bool) bool {
 	if isEmptyV(f.Reflect()) {
@@ -429,6 +469,26 @@ func parsesAsTime(f *Field, layouts ...string) bool {
 		}
 	}
 	return false
+}
+
+// compiledRegexMatch compiles the pattern once, when the expression is
+// compiled, so evaluation never consults a cache. CheckArgs has already
+// rejected a missing or invalid pattern; nil falls back to the generic path.
+func compiledRegexMatch(args []string, want bool) func(*Field) bool {
+	if len(args) == 0 || args[0] == "" {
+		return nil
+	}
+	re, err := regexp.Compile(args[0])
+	if err != nil {
+		return nil
+	}
+	return func(f *Field) bool {
+		rv := f.Reflect()
+		if isEmptyV(rv) {
+			return true
+		}
+		return re.MatchString(valString(rv)) == want
+	}
 }
 
 // regexMatch fails closed on a missing or invalid pattern.

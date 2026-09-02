@@ -15,8 +15,13 @@ var (
 
 func init() {
 	registerRules(
-		&inRule{}, &notInRule{}, &inCiRule{},
-		&eqRule{}, &neRule{}, &eqIgnoreCaseRule{}, &neIgnoreCaseRule{},
+		&inRule{},
+		&notInRule{},
+		&inCiRule{},
+		&eqRule{},
+		&neRule{},
+		&eqIgnoreCaseRule{},
+		&neIgnoreCaseRule{},
 	)
 }
 
@@ -46,6 +51,21 @@ func (r *notInRule) Passes(f *Field) bool { return inSet(f, false) }
 
 func (r *notInRule) Message() string { return "The selected {field} is invalid." }
 
+type inCiRule struct{}
+
+func (r *inCiRule) Signature() string { return "in_ci" }
+
+func (r *inCiRule) Passes(f *Field) bool {
+	rv := f.Reflect()
+	if isEmptyV(rv) {
+		return true
+	}
+	vs := cmpString(rv)
+	return slices.ContainsFunc(f.Attrs(), func(a string) bool { return strings.EqualFold(a, vs) })
+}
+
+func (r *inCiRule) Message() string { return "The selected {field} is invalid." }
+
 type eqRule struct{}
 
 func (r *eqRule) Signature() string { return "eq" }
@@ -61,21 +81,6 @@ func (r *neRule) Signature() string { return "ne" }
 func (r *neRule) Passes(f *Field) bool { return eqArg(f, false, true) }
 
 func (r *neRule) Message() string { return "The {field} must not be equal to {0}." }
-
-type inCiRule struct{}
-
-func (r *inCiRule) Signature() string { return "in_ci" }
-
-func (r *inCiRule) Passes(f *Field) bool {
-	rv := f.Reflect()
-	if isEmptyV(rv) {
-		return true
-	}
-	vs := cmpString(rv)
-	return slices.ContainsFunc(f.Attrs(), func(a string) bool { return strings.EqualFold(a, vs) })
-}
-
-func (r *inCiRule) Message() string { return "The selected {field} is invalid." }
 
 type eqIgnoreCaseRule struct{}
 
@@ -108,9 +113,19 @@ func cmpString(rv reflect.Value) string {
 		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 			return strconv.FormatUint(rv.Uint(), 10)
 		case reflect.Float32:
-			return strconv.FormatFloat(rv.Float(), 'f', -1, 32)
+			return strconv.FormatFloat(
+				rv.Float(),
+				'f',
+				-1,
+				32,
+			)
 		case reflect.Float64:
-			return strconv.FormatFloat(rv.Float(), 'f', -1, 64)
+			return strconv.FormatFloat(
+				rv.Float(),
+				'f',
+				-1,
+				64,
+			)
 		case reflect.Bool:
 			return strconv.FormatBool(rv.Bool())
 		}

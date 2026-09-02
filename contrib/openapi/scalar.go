@@ -2,8 +2,10 @@ package openapi
 
 import "fmt"
 
-// DocsHTML returns a self-contained documentation page rendering the spec at
-// specURL with Scalar (https://github.com/scalar/scalar).
+// DocsHTML returns an HTML page that renders the OpenAPI document served at
+// specURL with Scalar (https://github.com/scalar/scalar), loaded from the
+// jsDelivr CDN. title and specURL are interpolated verbatim, so they must be
+// trusted values, not user input.
 func DocsHTML(title, specURL string) []byte {
 	return fmt.Appendf(nil, `<!doctype html>
 <html>

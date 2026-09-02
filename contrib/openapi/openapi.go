@@ -1,4 +1,9 @@
-// Package openapi generates OpenAPI 3.1 documents from Go types and validator tags.
+// Package openapi generates OpenAPI 3.1 documents from Go request and
+// response types, translating validate tags into JSON Schema constraints
+// (min:3 on a string becomes minLength, in:a,b becomes enum, required
+// populates the required list). Rules without a JSON Schema counterpart are
+// skipped rather than approximated. A Generator accumulates operations and
+// renders a Document or its JSON; DocsHTML serves a Scalar page for it.
 package openapi
 
 import (
@@ -15,19 +20,32 @@ import (
 	"github.com/libtnb/validator"
 )
 
-// Errors returned for invalid generator configuration and operations.
+// Errors returned for invalid generator configuration and operations; they
+// are wrapped, so match them with errors.Is.
 var (
-	ErrInvalidOption    = errors.New("openapi: invalid option")
+	// ErrInvalidOption reports a nil option or an invalid option argument: an
+	// empty title or version, a nil validator or schema, an empty tag, or an
+	// empty response description.
+	ErrInvalidOption = errors.New("openapi: invalid option")
+	// ErrInvalidOperation reports an unusable Add call: an unknown method, a
+	// relative path or one with a query or fragment, no response, a duplicate
+	// response code, or a status outside 100..599.
 	ErrInvalidOperation = errors.New("openapi: invalid operation")
-	ErrOperationExists  = errors.New("openapi: operation already exists")
+	// ErrOperationExists reports an Add for a method and path already
+	// registered.
+	ErrOperationExists = errors.New("openapi: operation already exists")
 )
 
-// NoBody marks a request or response without JSON content.
+// NoBody is the type argument for an operation without a JSON request body
+// or for a response without content, such as 204.
 type NoBody struct{}
 
 var noBodyType = reflect.TypeFor[NoBody]()
 
-// Generator accumulates operations. It is not safe for concurrent use.
+// Generator accumulates operations and the component schemas they reference.
+// Schema names are allocated on first use and kept stable; distinct types
+// that flatten to the same name get numeric suffixes. It is not safe for
+// concurrent use.
 type Generator struct {
 	doc      *Document
 	v        *validator.Validator
@@ -37,10 +55,13 @@ type Generator struct {
 	rules    map[reflect.Type]map[string]validator.FieldRules
 }
 
-// Option configures a Generator.
+// Option configures a Generator during New; the first error aborts
+// construction.
 type Option func(*Generator) error
 
-// WithValidator selects the Validator used to inspect validate tags.
+// WithValidator selects the Validator whose tag name, naming function and
+// rule registry are used to inspect validate tags; the default is
+// validator.Default. A nil v is ErrInvalidOption.
 func WithValidator(v *validator.Validator) Option {
 	return func(g *Generator) error {
 		if v == nil {
@@ -51,7 +72,8 @@ func WithValidator(v *validator.Validator) Option {
 	}
 }
 
-// New constructs a Generator.
+// New constructs a Generator for an API with the given title and version.
+// Returns ErrInvalidOption when either is blank or an option fails.
 func New(title, version string, opts ...Option) (*Generator, error) {
 	if strings.TrimSpace(title) == "" {
 		return nil, fmt.Errorf("%w: title is empty", ErrInvalidOption)
@@ -94,7 +116,9 @@ func MustNew(title, version string, opts ...Option) *Generator {
 	return g
 }
 
-// WithSchema replaces the inferred schema for T. The input is copied.
+// WithSchema replaces the schema inferred for T (pointer layers ignored)
+// wherever T appears, for types whose wire format reflection cannot see. The
+// schema is deep-copied. A nil schema or T being NoBody is ErrInvalidOption.
 func WithSchema[T any](schema *Schema) Option {
 	return func(g *Generator) error {
 		if schema == nil {
@@ -121,10 +145,10 @@ type responseConfig struct {
 	body        reflect.Type
 }
 
-// OperationOption configures one operation.
+// OperationOption configures one Add call.
 type OperationOption func(*operationConfig) error
 
-// WithSummary sets the operation summary.
+// WithSummary sets the operation summary, trimmed of surrounding whitespace.
 func WithSummary(summary string) OperationOption {
 	return func(config *operationConfig) error {
 		config.summary = strings.TrimSpace(summary)
@@ -132,7 +156,7 @@ func WithSummary(summary string) OperationOption {
 	}
 }
 
-// WithTags appends non-empty operation tags.
+// WithTags appends operation tags, trimmed; a blank tag is ErrInvalidOption.
 func WithTags(tags ...string) OperationOption {
 	return func(config *operationConfig) error {
 		for i, tag := range tags {
@@ -150,10 +174,12 @@ type responseOptions struct {
 	description string
 }
 
-// ResponseOption configures one response.
+// ResponseOption configures one WithResponse or WithDefaultResponse entry.
 type ResponseOption func(*responseOptions) error
 
-// ResponseDescription overrides the default HTTP status description.
+// ResponseDescription overrides the response description, which defaults to
+// the HTTP status text ("Created") or "Response" for the default response. A
+// blank description is ErrInvalidOption.
 func ResponseDescription(description string) ResponseOption {
 	return func(config *responseOptions) error {
 		description = strings.TrimSpace(description)
@@ -165,8 +191,9 @@ func ResponseDescription(description string) ResponseOption {
 	}
 }
 
-// WithResponse adds a status response whose JSON body is Body. Use NoBody for
-// responses without content.
+// WithResponse adds a response for an HTTP status whose JSON body is Body;
+// use NoBody for a response without content. A status outside 100..599 or a
+// code declared twice on one operation is ErrInvalidOperation at Add.
 func WithResponse[Body any](status int, opts ...ResponseOption) OperationOption {
 	return responseOption[Body](
 		fmt.Sprintf("%d", status),
@@ -175,14 +202,24 @@ func WithResponse[Body any](status int, opts ...ResponseOption) OperationOption 
 	)
 }
 
-// WithDefaultResponse adds the OpenAPI "default" response.
+// WithDefaultResponse adds the OpenAPI "default" response, used for any
+// status not listed explicitly; Body follows the WithResponse rules.
 func WithDefaultResponse[Body any](opts ...ResponseOption) OperationOption {
 	return responseOption[Body]("default", 0, opts)
 }
 
-// Add registers an operation. At least one WithResponse or
-// WithDefaultResponse option is required. Generation is transactional: an
-// error leaves paths, components, and schema-name allocation unchanged.
+// Add registers an operation for method and path. Request describes the
+// input: fields tagged uri become path parameters, fields tagged query become
+// query parameters (required when their rules say so), and for POST, PUT and
+// PATCH the remaining json-visible fields form the request body; use NoBody
+// for none. At least one WithResponse or WithDefaultResponse option is
+// required. Generation is transactional: on error, paths, components and
+// schema-name allocation are unchanged.
+//
+// Returns ErrInvalidOperation for a bad method, path or response set,
+// ErrOperationExists when the method and path are already registered,
+// ErrInvalidOption for a nil or failing option, and a wrapped error when a
+// type's validate tags do not compile.
 func (g *Generator) Add[Request any](method, path string, opts ...OperationOption) error {
 	method = strings.ToLower(strings.TrimSpace(method))
 	path = strings.TrimSpace(path)
@@ -248,10 +285,12 @@ func (g *Generator) Add[Request any](method, path string, opts ...OperationOptio
 	return nil
 }
 
-// Document returns a deep copy.
+// Document returns a deep copy of the document built so far, so callers can
+// post-process it without affecting later Add calls.
 func (g *Generator) Document() Document { return cloneDocument(*g.doc) }
 
-// JSON returns deterministic, indented JSON.
+// JSON renders the document as indented JSON with sorted map keys, so the
+// output is byte-stable across runs and suitable for committing.
 func (g *Generator) JSON() ([]byte, error) {
 	return json.Marshal(
 		g.doc,

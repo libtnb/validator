@@ -16,14 +16,14 @@ func TestPointerScalarFields(t *testing.T) {
 	}
 	age, name := 20, "alice"
 	ok := MustStruct(T{Age: &age, Name: &name})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid pointer fields should pass: %v", ok.Errors().All())
 	}
 
 	// nil pointer is not present, so it fails required
 	nilp := MustStruct(T{})
-	nilp.Validate(context.Background())
+	_ = nilp.Validate(context.Background())
 	if !nilp.Fails() {
 		t.Error("nil pointer should fail required")
 	}
@@ -31,7 +31,7 @@ func TestPointerScalarFields(t *testing.T) {
 	// rules see the pointed-to value
 	bad := 10
 	low := MustStruct(T{Age: &bad, Name: &name})
-	low.Validate(context.Background())
+	_ = low.Validate(context.Background())
 	if !low.Errors().Has("Age") {
 		t.Errorf("pointed-to 10 should fail gte:18, got %v", low.Errors().All())
 	}
@@ -44,7 +44,7 @@ func TestDerefTypeRecursivePointerNoHang(t *testing.T) {
 		type S struct {
 			X P `validate:"required"`
 		}
-		MustStruct(S{}).Validate(context.Background())
+		_ = MustStruct(S{}).Validate(context.Background())
 	})
 }
 
@@ -54,13 +54,13 @@ func TestSourceOfRecursivePointerNoHang(t *testing.T) {
 		type P *P
 		var p P
 		p = &p
-		MustValue(p, "").Validate(context.Background())
+		_ = MustValue(p, "").Validate(context.Background())
 	})
 	completesWithin(t, "MustStruct(recursive ptr)", func() {
 		type P *P
 		var p P
 		p = &p
-		MustStruct(p).Validate(context.Background())
+		_ = MustStruct(p).Validate(context.Background())
 	})
 }
 
@@ -72,7 +72,7 @@ func TestLegalPointerChainsStillWork(t *testing.T) {
 	n := 7
 	pn := &n
 	v := MustStruct(S{N: &pn})
-	v.Validate(context.Background())
+	_ = v.Validate(context.Background())
 	if v.Fails() {
 		t.Errorf("**int should validate within the deref bound, got %v", v.Errors().All())
 	}
@@ -90,17 +90,17 @@ func TestCyclicValueValidationNoCrash(t *testing.T) {
 	m := map[string]any{}
 	m["self"] = m
 	vd := MustMap(map[string]any{"x": m}, map[string]string{"x": "notblank"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	_ = vd.Fails()
 
 	s := make([]any, 1)
 	s[0] = s
 	dv := MustMap(map[string]any{"list": []any{s}}, map[string]string{"list": "dive && notblank"})
-	dv.Validate(context.Background())
+	_ = dv.Validate(context.Background())
 	_ = dv.Fails()
 
 	dm := MustMap(map[string]any{"m": map[string]any{"k": s}}, map[string]string{"m": "dive && notblank"})
-	dm.Validate(context.Background())
+	_ = dm.Validate(context.Background())
 	_ = dm.Fails()
 }
 
@@ -108,20 +108,20 @@ func TestCyclicValueValidationNoCrash(t *testing.T) {
 func TestFlatSourcePointerDeref(t *testing.T) {
 	n := 42
 	vd := MustMap(map[string]any{"age": &n}, map[string]string{"age": "numeric && gte:18"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Errors().Has("age") {
 		t.Errorf("*int(42) should pass numeric/gte via deref, got %v", vd.Errors().All())
 	}
 
 	var np *int
 	vd2 := MustMap(map[string]any{"age": np}, map[string]string{"age": "required"})
-	vd2.Validate(context.Background())
+	_ = vd2.Validate(context.Background())
 	if !vd2.Errors().Has("age") {
 		t.Error("a nil *int should fail required (deref to nil), not pass via a non-nil interface")
 	}
 
 	vv := MustValue(&n, "numeric && gte:18")
-	vv.Validate(context.Background())
+	_ = vv.Validate(context.Background())
 	if vv.Errors().Has("value") {
 		t.Errorf("MustValue(*int) should deref, got %v", vv.Errors().All())
 	}
@@ -134,7 +134,7 @@ func TestStructAnyFieldDeref(t *testing.T) {
 	}
 	n := 42
 	vd := MustStruct(S{Age: &n})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("an any field holding *int(42) should pass via deref, got %v", vd.Errors().All())
 	}
@@ -143,7 +143,7 @@ func TestStructAnyFieldDeref(t *testing.T) {
 // Nil nested map values and nil cross-field siblings must not panic.
 func TestNilSafety(t *testing.T) {
 	vd := MustMap(map[string]any{"Addr": nil}, map[string]string{"Addr.City": "required"})
-	vd.Validate(context.Background()) // must not panic
+	_ = vd.Validate(context.Background()) // must not panic
 	type Out struct {
 		Addr struct{ City string }
 	}
@@ -153,7 +153,7 @@ func TestNilSafety(t *testing.T) {
 	}
 
 	cf := MustMap(map[string]any{"A": 5, "B": nil}, map[string]string{"A": "gtfield:B"})
-	cf.Validate(context.Background())
+	_ = cf.Validate(context.Background())
 	_ = cf.Fails()
 }
 
@@ -175,7 +175,7 @@ func TestDerefConsistencyAcrossEntryPoints(t *testing.T) {
 		"dive []*int":      MustMap(map[string]any{"xs": []*int{&n}}, map[string]string{"xs": "dive && numeric && gte:18"}),
 	}
 	for name, vd := range cases {
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("%s: *int(42) should pass via uniform deref, got %v", name, vd.Errors().All())
 		}
@@ -191,7 +191,7 @@ func TestSelfRefAnyFieldNoHang(t *testing.T) {
 	v = &v
 	done := make(chan bool, 1)
 	go func() {
-		MustStruct(S{V: v}).Validate(context.Background())
+		_ = MustStruct(S{V: v}).Validate(context.Background())
 		done <- true
 	}()
 	select {
@@ -209,12 +209,12 @@ func TestNilableRequiredConsistency(t *testing.T) {
 		M map[string]int `validate:"required"`
 	}
 	bad := MustStruct(T{})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Errors().Has("S") || !bad.Errors().Has("M") {
 		t.Errorf("a nil slice/map should fail required (consistent with nil pointer), got %v", bad.Errors().All())
 	}
 	ok := MustStruct(T{S: []string{}, M: map[string]int{}})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("a non-nil empty slice/map should pass required, got %v", ok.Errors().All())
 	}
@@ -222,7 +222,7 @@ func TestNilableRequiredConsistency(t *testing.T) {
 		X string `validate:"required"`
 	}
 	zok := MustStruct(Z{}) // zero string is non-nil-able -> present
-	zok.Validate(context.Background())
+	_ = zok.Validate(context.Background())
 	if zok.Fails() {
 		t.Errorf("a zero string should still pass default required, got %v", zok.Errors().All())
 	}
@@ -244,13 +244,13 @@ func TestNilUnsafePointerRequired(t *testing.T) {
 		P unsafe.Pointer `validate:"required"`
 	}
 	vd := MustStruct(T{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("P") {
 		t.Error("required must fail on a nil unsafe.Pointer")
 	}
 	x := 1
 	ok := MustStruct(T{P: unsafe.Pointer(&x)})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("required should pass on a non-nil unsafe.Pointer, got %v", ok.Errors().All())
 	}
@@ -260,17 +260,17 @@ func TestNilUnsafePointerRequired(t *testing.T) {
 func TestNilFuncRequired(t *testing.T) {
 	var fn func()
 	d := MustValue(fn, "required")
-	d.Validate(context.Background())
+	_ = d.Validate(context.Background())
 	if !d.Fails() {
 		t.Error("a nil func should fail default required")
 	}
 	s := MustNew(WithStrictRequired()).MustValue(fn, "required")
-	s.Validate(context.Background())
+	_ = s.Validate(context.Background())
 	if !s.Fails() {
 		t.Error("a nil func should fail strict required (consistent with default)")
 	}
 	nn := MustValue(func() {}, "required")
-	nn.Validate(context.Background())
+	_ = nn.Validate(context.Background())
 	if nn.Fails() {
 		t.Error("a non-nil func should pass required")
 	}

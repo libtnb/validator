@@ -6,6 +6,15 @@ import (
 	"github.com/libtnb/validator/internal/dsl"
 )
 
+// This file compiles a parsed expression into closures. Each AST node becomes
+// a compiledNode with two entry points: fast answers pass/fail and stops at
+// the first decisive operand; diag walks the whole && spine and appends one
+// FieldError per failing leaf, while || reserves a parent error and rolls it
+// back when a branch passes. Leaves resolve their rule once, at compile time;
+// built-ins that implement leafCompiler pre-bind their arguments so
+// evaluation skips bindArgs and interface dispatch. The "sometimes" marker is
+// validated here and recorded on the compiled program for the engine.
+
 // errSometimesInDive rejects "sometimes" in a dive element segment, where it is a silent no-op.
 const errSometimesInDive = `validator: "sometimes" applies to the field itself, not dive elements`
 
@@ -81,7 +90,6 @@ func compileNode(node dsl.Node, resolve resolver, numericHint bool) (compiledNod
 		}, nil
 
 	case dsl.And:
-
 		ops := flattenAnd(nd)
 		children := make([]compiledNode, len(ops))
 		for i, op := range ops {
@@ -117,7 +125,6 @@ func compileNode(node dsl.Node, resolve resolver, numericHint bool) (compiledNod
 		}, nil
 
 	case dsl.Or:
-
 		ops := flattenOr(nd)
 		children := make([]compiledNode, len(ops))
 		for i, op := range ops {
@@ -169,7 +176,8 @@ func compileNode(node dsl.Node, resolve resolver, numericHint bool) (compiledNod
 
 func compileLeaf(leaf dsl.Leaf, resolve resolver, numericHint bool) (compiledNode, error) {
 	rule, fallible, ok := resolve(leaf.Name)
-	if !ok || (rule == nil && fallible == nil) {
+	unresolved := !ok || (rule == nil && fallible == nil)
+	if unresolved {
 		return compiledNode{}, &dsl.ParseError{Pos: leaf.Pos, Msg: "unknown rule " + strconv.Quote(leaf.Name)}
 	}
 	name := leaf.Name
@@ -181,7 +189,10 @@ func compileLeaf(leaf dsl.Leaf, resolve resolver, numericHint bool) (compiledNod
 	}
 	if c, ok := checked.(argChecker); ok {
 		if err := c.CheckArgs(args); err != nil {
-			return compiledNode{}, &dsl.ParseError{Pos: leaf.Pos, Msg: "rule " + strconv.Quote(name) + ": " + err.Error()}
+			return compiledNode{}, &dsl.ParseError{
+				Pos: leaf.Pos,
+				Msg: "rule " + strconv.Quote(name) + ": " + err.Error(),
+			}
 		}
 	}
 
@@ -340,6 +351,8 @@ func flattenAnd(n dsl.And) []dsl.Node {
 	return out
 }
 
+// bindArgs sets the leaf's arguments on the pooled Field in place, so a rule
+// call costs no wrapper allocation.
 func bindArgs(f *Field, args []string) *Field {
 	f.attrs = args
 	return f

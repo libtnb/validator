@@ -1,34 +1,50 @@
 package validator
 
 import (
-	"maps"
 	"reflect"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/libtnb/validator/internal/dsl"
 )
 
+// This file holds the per-Validator caches. memoCache memoises compiled
+// expressions, dive splits and rules-map plans by string key with lock-free
+// reads. A caller's rules map is resolved through two levels: rulesPlans is
+// keyed by the map's pointer and content-verified on every hit, because a
+// map may be mutated between calls, and contentPlans is keyed by canonical
+// content so equal maps share one plan. Every cache is cleared, not evicted,
+// at maxExprCache entries.
+
 // maxExprCache caps entries per cache to bound memory.
 const maxExprCache = 10000
 
-// cowCache copies the map under a mutex before mutation, so reads are lock-free.
-type cowCache[V any] struct {
-	mu sync.Mutex
-	m  atomic.Pointer[map[string]V]
+// memoCache memoises build results by key. Reads are lock-free; builds are
+// serialised so concurrent misses on one key build once. Inserts are O(1), so
+// a stream of distinct keys (rules assembled from request data) costs one
+// build each instead of a copy of the whole table. At maxExprCache entries the
+// cache is cleared rather than evicted piecemeal: recompiling a static rule
+// after a rare clear is cheaper than tracking recency on every read.
+type memoCache[V any] struct {
+	mu sync.Mutex // serialises builds and guards n
+	m  sync.Map   // string -> V
+	n  int
 }
 
-func (c *cowCache[V]) load(key string) (V, bool) {
-	v, ok := (*c.m.Load())[key]
-	return v, ok
+func (c *memoCache[V]) load(key string) (V, bool) {
+	v, ok := c.m.Load(key)
+	if !ok {
+		var zero V
+		return zero, false
+	}
+	return v.(V), true
 }
 
 // getOrBuild builds once on a miss; errors aren't cached.
-func (c *cowCache[V]) getOrBuild(key string, build func() (V, error)) (V, error) {
+func (c *memoCache[V]) getOrBuild(key string, build func() (V, error)) (V, error) {
 	if v, ok := c.load(key); ok {
 		return v, nil
 	}
@@ -41,17 +57,20 @@ func (c *cowCache[V]) getOrBuild(key string, build func() (V, error)) (V, error)
 	if err != nil {
 		return v, err
 	}
-	old := *c.m.Load()
-	var nm map[string]V
-	if len(old) >= maxExprCache {
-		nm = make(map[string]V, 1)
-	} else {
-		nm = make(map[string]V, len(old)+1)
-		maps.Copy(nm, old)
+	if c.n >= maxExprCache {
+		c.m.Clear()
+		c.n = 0
 	}
-	nm[key] = v
-	c.m.Store(&nm)
+	c.m.Store(key, v)
+	c.n++
 	return v, nil
+}
+
+// len reports the number of memoised entries.
+func (c *memoCache[V]) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n
 }
 
 // diveSplit partitions a field expression on a top-level dive.
@@ -91,7 +110,7 @@ func (v *Validator) rulesPlan(rules map[string]string) *mapPlan {
 			return mp
 		}
 	}
-	built := false
+	var built bool
 	mp, _ := v.contentPlans.getOrBuild(contentKeyOf(rules), func() (*mapPlan, error) {
 		built = true
 		return v.buildMapPlan(rules), nil
@@ -160,6 +179,8 @@ func (v *Validator) resolver() resolver {
 	}
 }
 
+// isRawArg lets a registered rule opt into raw arguments (one argument,
+// commas literal) through an IsRawArg method; unknown names use the DSL default.
 func (v *Validator) isRawArg(name string) bool {
 	type rawArger interface{ IsRawArg() bool }
 	if er, ok := v.registry.fallibleRule(name); ok {
@@ -178,7 +199,7 @@ func (v *Validator) isRawArg(name string) bool {
 // injective, so distinct contents can never collide).
 func contentKeyOf(rules map[string]string) string {
 	names := make([]string, 0, len(rules))
-	size := 0
+	var size int
 	for k, v := range rules {
 		names = append(names, k)
 		size += len(k) + len(v) + 16
@@ -196,11 +217,4 @@ func contentKeyOf(rules map[string]string) string {
 		b.WriteString(v)
 	}
 	return b.String()
-}
-
-func newCowCache[V any]() *cowCache[V] {
-	c := &cowCache[V]{}
-	empty := map[string]V{}
-	c.m.Store(&empty)
-	return c
 }

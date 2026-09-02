@@ -7,16 +7,21 @@ import (
 	"github.com/libtnb/validator/internal/dsl"
 )
 
-// RuleInfo is one rule invocation in a field's expression, e.g. min:3.
+// RuleInfo is one rule invocation from an expression: min:3 becomes Name
+// "min" with Args ["3"]. Args are unquoted; a rule written without arguments
+// has nil Args.
 type RuleInfo struct {
+	// Name is the rule signature as written in the expression.
 	Name string
+	// Args are the unquoted arguments, nil when none were given.
 	Args []string
 }
 
 // FieldRules lists the rules declared on one struct field, flattened from
 // the top-level AND chain of its expression. Element holds the rules that
 // apply to container elements (after dive). Rules under || or ! cannot be
-// flattened losslessly: those subtrees are omitted and Exact reports false.
+// flattened losslessly: those subtrees are omitted and Exact reports false,
+// so a consumer knows the list is a lower bound.
 type FieldRules struct {
 	// Name is the field's validation name, dotted for nested fields.
 	Name string
@@ -30,10 +35,16 @@ type FieldRules struct {
 	Exact bool
 }
 
-// Describe reports the validation rules declared on T,
-// for consumers that translate them into another representation — an OpenAPI
-// generator mapping min:3 to minLength, for instance. Unknown rules are
-// reported as-is rather than rejected; pair with Check to catch typos.
+// Describe reports the rules declared on struct type T for consumers that
+// translate them into another representation, such as an OpenAPI generator
+// mapping min:3 to minLength. Every field with a non-empty tag yields one
+// FieldRules, in plan order; struct-valued and embedded fields with tags are
+// included because their rules are enforced too. Unknown rule names are
+// reported as written rather than rejected, so pair it with Check to catch
+// typos. T must be a non-pointer struct type.
+//
+// Returns an error when T is not a struct type or an expression does not
+// parse; the message carries the position.
 func (v *Validator) Describe[T any]() ([]FieldRules, error) {
 	t, err := validationStructType[T]("Describe")
 	if err != nil {
@@ -42,8 +53,9 @@ func (v *Validator) Describe[T any]() ([]FieldRules, error) {
 	return v.DescribeType(t)
 }
 
-// DescribeType is the reflection-oriented form of Describe for schema
-// generators that discover nested types dynamically.
+// DescribeType is Describe for a reflect.Type, for schema generators that
+// discover nested types dynamically. Pointer types are dereferenced; a nil or
+// non-struct type is an error.
 func (v *Validator) DescribeType(t reflect.Type) ([]FieldRules, error) {
 	if t == nil {
 		return nil, &dsl.ParseError{Msg: "validator: DescribeType requires a struct type"}
@@ -90,7 +102,8 @@ func (v *Validator) DescribeType(t reflect.Type) ([]FieldRules, error) {
 	return out, nil
 }
 
-// Describe calls Validator.Describe on the package-level default.
+// Describe reports the rules declared on struct type T using the Default
+// Validator; see Validator.Describe.
 func Describe[T any]() ([]FieldRules, error) {
 	return Default().Describe[T]()
 }

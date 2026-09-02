@@ -143,7 +143,7 @@ func TestComparisonNumericArgNormalization(t *testing.T) {
 	}
 	for _, c := range cases {
 		vd := MustValue(c.val, c.rule)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() != c.fails {
 			t.Errorf("MustValue(%v, %q): fails=%v want %v", c.val, c.rule, vd.Fails(), c.fails)
 		}
@@ -157,27 +157,27 @@ func TestComparisonIntegerPrecision(t *testing.T) {
 	const boundary = int64(9007199254740992) // 2^53
 
 	eq := MustValue(boundary, "eq:9007199254740993")
-	eq.Validate(ctx)
+	_ = eq.Validate(ctx)
 	if !eq.Fails() {
 		t.Error("eq must not match a distinct integer one ulp away above 2^53")
 	}
 	ne := MustValue(boundary, "ne:9007199254740993")
-	ne.Validate(ctx)
+	_ = ne.Validate(ctx)
 	if ne.Fails() {
 		t.Error("ne of a distinct >2^53 integer must pass")
 	}
 	ni := MustValue(boundary, "not_in:9007199254740993")
-	ni.Validate(ctx)
+	_ = ni.Validate(ctx)
 	if ni.Fails() {
 		t.Error("not_in must not block a distinct >2^53 integer")
 	}
 	hit := MustValue(boundary+1, "eq:9007199254740993")
-	hit.Validate(ctx)
+	_ = hit.Validate(ctx)
 	if hit.Fails() {
 		t.Error("eq of the exact >2^53 integer must match")
 	}
 	u := MustValue(uint64(18446744073709551615), "eq:18446744073709551614")
-	u.Validate(ctx)
+	_ = u.Validate(ctx)
 	if !u.Fails() {
 		t.Error("uint64 eq must compare exactly at MaxUint64")
 	}
@@ -188,17 +188,17 @@ func TestComparisonIntegerPrecision(t *testing.T) {
 func TestComparisonNamedStringerType(t *testing.T) {
 	d := 5 * time.Second
 	eq := MustValue(d, "eq:5s")
-	eq.Validate(context.Background())
+	_ = eq.Validate(context.Background())
 	if eq.Fails() {
 		t.Errorf("eq:5s must match a 5s Duration via its String() form, got %v", eq.Errors().All())
 	}
 	ni := MustValue(d, "not_in:5s,10s")
-	ni.Validate(context.Background())
+	_ = ni.Validate(context.Background())
 	if !ni.Fails() {
 		t.Error("not_in:5s must block a 5s Duration — the Stringer form is the canonical rendering")
 	}
 	ct := MustValue(d, "contains:5s")
-	ct.Validate(context.Background())
+	_ = ct.Validate(context.Background())
 	if ct.Fails() {
 		t.Error("contains sees the same String() rendering")
 	}

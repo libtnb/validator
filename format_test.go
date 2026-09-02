@@ -285,7 +285,7 @@ func TestRegexInvalidPatternFailsFast(t *testing.T) {
 
 	// a valid pattern still compiles and validates
 	ok := MustMap(map[string]any{"x": "abc"}, map[string]string{"x": `regex:"^[a-z]+$"`})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid pattern should pass, got %v", ok.Errors().All())
 	}
@@ -294,7 +294,7 @@ func TestRegexInvalidPatternFailsFast(t *testing.T) {
 // Arg-less datetime must not render a dangling {0} placeholder.
 func TestDatetimeArglessMessage(t *testing.T) {
 	vd := MustMap(map[string]any{"d": "not-a-date"}, map[string]string{"d": "datetime"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	msg := vd.Errors().OneFor("d")
 	if msg == "" || strings.Contains(msg, "{0}") {
 		t.Errorf("arg-less datetime message must not contain a raw placeholder, got %q", msg)

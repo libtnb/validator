@@ -11,10 +11,19 @@ import (
 
 func init() {
 	registerRules(
-		&minRule{}, &maxRule{}, &betweenRule{},
-		&gtRule{}, &gteRule{}, &ltRule{}, &lteRule{},
-		&lenRule{}, &sizeRule{}, &digitsRule{},
-		&numericRule{}, &numberRule{}, &booleanRule{},
+		&minRule{},
+		&maxRule{},
+		&betweenRule{},
+		&gtRule{},
+		&gteRule{},
+		&ltRule{},
+		&lteRule{},
+		&lenRule{},
+		&sizeRule{},
+		&digitsRule{},
+		&numericRule{},
+		&numberRule{},
+		&booleanRule{},
 	)
 }
 
@@ -50,6 +59,8 @@ func (r *minRule) Passes(f *Field) bool {
 
 func (r *minRule) Message() string { return "The {field} field must be at least {0}." }
 
+func (r *minRule) withNumericHint() Rule { return &minRule{numeric: true} }
+
 type maxRule struct{ numeric bool }
 
 func (r *maxRule) Signature() string { return "max" }
@@ -59,6 +70,8 @@ func (r *maxRule) Passes(f *Field) bool {
 }
 
 func (r *maxRule) Message() string { return "The {field} field must not be greater than {0}." }
+
+func (r *maxRule) withNumericHint() Rule { return &maxRule{numeric: true} }
 
 type betweenRule struct{ numeric bool }
 
@@ -83,6 +96,8 @@ func (r *betweenRule) Passes(f *Field) bool {
 
 func (r *betweenRule) Message() string { return "The {field} field must be between {0} and {1}." }
 
+func (r *betweenRule) withNumericHint() Rule { return &betweenRule{numeric: true} }
+
 type gtRule struct{ numeric bool }
 
 func (r *gtRule) Signature() string { return "gt" }
@@ -92,6 +107,8 @@ func (r *gtRule) Passes(f *Field) bool {
 }
 
 func (r *gtRule) Message() string { return "The {field} field must be greater than {0}." }
+
+func (r *gtRule) withNumericHint() Rule { return &gtRule{numeric: true} }
 
 type gteRule struct{ numeric bool }
 
@@ -103,6 +120,8 @@ func (r *gteRule) Passes(f *Field) bool {
 
 func (r *gteRule) Message() string { return "The {field} field must be greater than or equal to {0}." }
 
+func (r *gteRule) withNumericHint() Rule { return &gteRule{numeric: true} }
+
 type ltRule struct{ numeric bool }
 
 func (r *ltRule) Signature() string { return "lt" }
@@ -112,6 +131,8 @@ func (r *ltRule) Passes(f *Field) bool {
 }
 
 func (r *ltRule) Message() string { return "The {field} field must be less than {0}." }
+
+func (r *ltRule) withNumericHint() Rule { return &ltRule{numeric: true} }
 
 type lteRule struct{ numeric bool }
 
@@ -123,6 +144,8 @@ func (r *lteRule) Passes(f *Field) bool {
 
 func (r *lteRule) Message() string { return "The {field} field must be less than or equal to {0}." }
 
+func (r *lteRule) withNumericHint() Rule { return &lteRule{numeric: true} }
+
 type lenRule struct{ numeric bool }
 
 func (r *lenRule) Signature() string { return "len" }
@@ -133,6 +156,8 @@ func (r *lenRule) Passes(f *Field) bool {
 
 func (r *lenRule) Message() string { return "The {field} field must be {0}." }
 
+func (r *lenRule) withNumericHint() Rule { return &lenRule{numeric: true} }
+
 type sizeRule struct{ numeric bool }
 
 func (r *sizeRule) Signature() string { return "size" }
@@ -142,6 +167,8 @@ func (r *sizeRule) Passes(f *Field) bool {
 }
 
 func (r *sizeRule) Message() string { return "The {field} field must be {0}." }
+
+func (r *sizeRule) withNumericHint() Rule { return &sizeRule{numeric: true} }
 
 type digitsRule struct{}
 
@@ -160,6 +187,18 @@ func (r *digitsRule) Passes(f *Field) bool {
 }
 
 func (r *digitsRule) Message() string { return "The {field} field must be {0} digits." }
+
+// compilePasses pre-parses the length so evaluation never re-parses the arg.
+func (r *digitsRule) compilePasses(args []string) func(*Field) bool {
+	if len(args) < 1 {
+		return nil // fall back to the generic path (fails closed on non-empty)
+	}
+	want, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
+	if err != nil {
+		return nil
+	}
+	return func(f *Field) bool { return digitsCheck(f, want) }
+}
 
 type numericRule struct{}
 
@@ -232,28 +271,6 @@ func (r *booleanRule) Passes(f *Field) bool {
 }
 
 func (r *booleanRule) Message() string { return "The {field} field must be true or false." }
-
-func (r *minRule) withNumericHint() Rule     { return &minRule{numeric: true} }
-func (r *maxRule) withNumericHint() Rule     { return &maxRule{numeric: true} }
-func (r *betweenRule) withNumericHint() Rule { return &betweenRule{numeric: true} }
-func (r *gtRule) withNumericHint() Rule      { return &gtRule{numeric: true} }
-func (r *gteRule) withNumericHint() Rule     { return &gteRule{numeric: true} }
-func (r *ltRule) withNumericHint() Rule      { return &ltRule{numeric: true} }
-func (r *lteRule) withNumericHint() Rule     { return &lteRule{numeric: true} }
-func (r *lenRule) withNumericHint() Rule     { return &lenRule{numeric: true} }
-func (r *sizeRule) withNumericHint() Rule    { return &sizeRule{numeric: true} }
-
-// compilePasses pre-parses the length so evaluation never re-parses the arg.
-func (r *digitsRule) compilePasses(args []string) func(*Field) bool {
-	if len(args) < 1 {
-		return nil // fall back to the generic path (fails closed on non-empty)
-	}
-	want, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
-	if err != nil {
-		return nil
-	}
-	return func(f *Field) bool { return digitsCheck(f, want) }
-}
 
 func digitsCheck(f *Field, want int64) bool {
 	rv := f.Reflect()

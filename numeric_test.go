@@ -521,33 +521,33 @@ func TestSizeStringSemantics(t *testing.T) {
 
 	// the README password shape: min:8 must reject a short numeric password
 	pw := MustMap(map[string]any{"pwd": "999"}, map[string]string{"pwd": "required && min:8"})
-	pw.Validate(ctx)
+	_ = pw.Validate(ctx)
 	if !pw.Errors().Has("pwd") {
 		t.Error(`min:8 on "999" must fail by rune count — numeric content must not bypass a length constraint`)
 	}
 
 	// form-style numeric field: numeric && gte:18 compares by value
 	age := MustMap(map[string]any{"age": "30"}, map[string]string{"age": "numeric && gte:18"})
-	age.Validate(ctx)
+	_ = age.Validate(ctx)
 	if age.Fails() {
 		t.Errorf(`numeric && gte:18 on "30" must compare numerically, got %v`, age.Errors().All())
 	}
 	young := MustMap(map[string]any{"age": "9"}, map[string]string{"age": "numeric && gte:18"})
-	young.Validate(ctx)
+	_ = young.Validate(ctx)
 	if !young.Errors().Has("age") {
 		t.Error(`numeric && gte:18 on "9" must fail numerically (9 < 18), not pass by length`)
 	}
 
 	// the hint applies only on the AND spine, not inside || or !
 	or := MustMap(map[string]any{"v": "999"}, map[string]string{"v": "(numeric || alpha) && min:8"})
-	or.Validate(ctx)
+	_ = or.Validate(ctx)
 	if !or.Errors().Has("v") {
 		t.Error("a numeric leaf inside || must not flip min to numeric comparison")
 	}
 
 	// multibyte strings count runes, not bytes
 	uni := MustMap(map[string]any{"name": "héllo"}, map[string]string{"name": "len:5"})
-	uni.Validate(ctx)
+	_ = uni.Validate(ctx)
 	if uni.Fails() {
 		t.Errorf("len counts runes: héllo is 5, got %v", uni.Errors().All())
 	}
@@ -559,31 +559,31 @@ func TestSizeIntegerPrecision(t *testing.T) {
 	const big = int64(9007199254740993) // 2^53 + 1: rounds to 2^53 in float64
 
 	eq := MustMap(map[string]any{"n": big}, map[string]string{"n": "gte:9007199254740993"})
-	eq.Validate(ctx)
+	_ = eq.Validate(ctx)
 	if eq.Fails() {
 		t.Errorf("gte at 2^53+1 must compare exactly, got %v", eq.Errors().All())
 	}
 	lt := MustMap(map[string]any{"n": big - 1}, map[string]string{"n": "lt:9007199254740993"})
-	lt.Validate(ctx)
+	_ = lt.Validate(ctx)
 	if lt.Fails() {
 		t.Errorf("lt at 2^53 boundary must compare exactly, got %v", lt.Errors().All())
 	}
 	gt := MustMap(map[string]any{"n": big}, map[string]string{"n": "gt:9007199254740992"})
-	gt.Validate(ctx)
+	_ = gt.Validate(ctx)
 	if gt.Fails() {
 		t.Errorf("gt at 2^53 boundary must compare exactly, got %v", gt.Errors().All())
 	}
 
 	// uint64 above MaxInt64 with an exact threshold
 	u := MustMap(map[string]any{"n": uint64(18446744073709551615)}, map[string]string{"n": "gte:18446744073709551615"})
-	u.Validate(ctx)
+	_ = u.Validate(ctx)
 	if u.Fails() {
 		t.Errorf("MaxUint64 gte:MaxUint64 must pass exactly, got %v", u.Errors().All())
 	}
 
 	// numeric strings under the hint also compare exactly
 	s := MustMap(map[string]any{"n": "9007199254740993"}, map[string]string{"n": "numeric && gt:9007199254740992"})
-	s.Validate(ctx)
+	_ = s.Validate(ctx)
 	if s.Fails() {
 		t.Errorf("hinted numeric string must compare exactly above 2^53, got %v", s.Errors().All())
 	}

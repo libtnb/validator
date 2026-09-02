@@ -92,6 +92,8 @@ func (r *requiredIfRule) Message() string {
 	return "The {field} field is required when {0} is {1+}."
 }
 
+func (r *requiredIfRule) withStrict() Rule { return &requiredIfRule{strict: true} }
+
 type requiredUnlessRule struct{ strict bool }
 
 func (r *requiredUnlessRule) Signature() string { return "required_unless" }
@@ -118,6 +120,8 @@ func (r *requiredUnlessRule) Message() string {
 	return "The {field} field is required unless {0} is {1+}."
 }
 
+func (r *requiredUnlessRule) withStrict() Rule { return &requiredUnlessRule{strict: true} }
+
 type requiredWithRule struct{ strict bool }
 
 func (r *requiredWithRule) Signature() string { return "required_with" }
@@ -140,6 +144,8 @@ func (r *requiredWithRule) CheckArgs(args []string) error { return checkSiblingA
 func (r *requiredWithRule) Message() string {
 	return "The {field} field is required when {0} is present."
 }
+
+func (r *requiredWithRule) withStrict() Rule { return &requiredWithRule{strict: true} }
 
 type requiredWithoutRule struct{ strict bool }
 
@@ -165,6 +171,8 @@ func (r *requiredWithoutRule) Message() string {
 	return "The {field} field is required when {0} is not present."
 }
 
+func (r *requiredWithoutRule) withStrict() Rule { return &requiredWithoutRule{strict: true} }
+
 type requiredWithAllRule struct{ strict bool }
 
 func (r *requiredWithAllRule) Signature() string { return "required_with_all" }
@@ -188,6 +196,8 @@ func (r *requiredWithAllRule) Message() string {
 	return "The {field} field is required when {0+} are present."
 }
 
+func (r *requiredWithAllRule) withStrict() Rule { return &requiredWithAllRule{strict: true} }
+
 type requiredWithoutAllRule struct{ strict bool }
 
 func (r *requiredWithoutAllRule) Signature() string { return "required_without_all" }
@@ -209,6 +219,10 @@ func (r *requiredWithoutAllRule) CheckArgs(args []string) error { return checkSi
 
 func (r *requiredWithoutAllRule) Message() string {
 	return "The {field} field is required when none of {0+} are present."
+}
+
+func (r *requiredWithoutAllRule) withStrict() Rule {
+	return &requiredWithoutAllRule{strict: true}
 }
 
 type excludedIfRule struct{}
@@ -382,6 +396,7 @@ func (r *lteFieldRule) Passes(f *Field) bool {
 
 func (r *lteFieldRule) Message() string { return "The {field} must be less than or equal to {0}." }
 
+// confirmedRule: the field equals its "<name>_confirmation" sibling.
 type confirmedRule struct{}
 
 func (r *confirmedRule) Signature() string { return "confirmed" }
@@ -403,20 +418,6 @@ func (r *confirmedRule) Passes(f *Field) bool {
 }
 
 func (r *confirmedRule) Message() string { return "The {field} confirmation does not match." }
-
-func (r *requiredIfRule) withStrict() Rule { return &requiredIfRule{strict: true} }
-
-func (r *requiredUnlessRule) withStrict() Rule { return &requiredUnlessRule{strict: true} }
-
-func (r *requiredWithRule) withStrict() Rule { return &requiredWithRule{strict: true} }
-
-func (r *requiredWithoutRule) withStrict() Rule { return &requiredWithoutRule{strict: true} }
-
-func (r *requiredWithAllRule) withStrict() Rule { return &requiredWithAllRule{strict: true} }
-
-func (r *requiredWithoutAllRule) withStrict() Rule {
-	return &requiredWithoutAllRule{strict: true}
-}
 
 func crossSibling(f *Field, name string) (reflect.Value, bool) {
 	return f.SiblingValue(name)
@@ -455,6 +456,7 @@ func crossNumericCompare(f *Field, cmp func(self, other float64) bool) bool {
 	if !found {
 		return false
 	}
+	// ov.Type() panics on an invalid Value, so the validity check must short-circuit first.
 	if rv.Type() == timeType && ov.IsValid() && ov.Type() == timeType {
 		// a zero-time sibling is an empty reference: fail closed, like a blank numeric sibling
 		o := ov.Interface().(time.Time)

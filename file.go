@@ -30,6 +30,8 @@ var (
 	_ argChecker = (*filemaxRule)(nil)
 )
 
+// extRule: the file name (a *multipart.FileHeader's Filename or a plain
+// string) has one of the listed extensions, compared case-insensitively.
 type extRule struct{}
 
 func (r *extRule) Signature() string { return "ext" }
@@ -39,12 +41,8 @@ func (r *extRule) Passes(f *Field) bool {
 	if isEmptyV(rv) {
 		return true
 	}
-	var name string
-	if fh, ok := fileHeaderValue(rv); ok {
-		name = fh.Filename
-	} else if rv.Kind() == reflect.String {
-		name = rv.String()
-	} else {
+	name, ok := fileName(rv)
+	if !ok {
 		return false
 	}
 	e := strings.TrimPrefix(filepath.Ext(name), ".")
@@ -58,6 +56,8 @@ func (r *extRule) Passes(f *Field) bool {
 
 func (r *extRule) Message() string { return "The {field} must be a file of type: {0+}." }
 
+// mimetypesRule sniffs the uploaded file's content, never trusting the
+// client-supplied Content-Type; "image/*" matches a whole family.
 type mimetypesRule struct{}
 
 func (r *mimetypesRule) Signature() string { return "mimetypes" }
@@ -120,6 +120,18 @@ func fileHeaderValue(rv reflect.Value) (*multipart.FileHeader, bool) {
 	return nil, false
 }
 
+// fileName is the name whose extension ext checks: a file header's Filename,
+// or the string value itself.
+func fileName(rv reflect.Value) (string, bool) {
+	if fh, ok := fileHeaderValue(rv); ok {
+		return fh.Filename, true
+	}
+	if rv.Kind() == reflect.String {
+		return rv.String(), true
+	}
+	return "", false
+}
+
 // fileSizeCompare: empty passes (omitempty); a non-file value or bad arg fails closed.
 func fileSizeCompare(f *Field, ok func(size, n int64) bool) bool {
 	rv := f.Reflect()
@@ -153,7 +165,10 @@ func parseByteSize(s string) (int64, bool) {
 		s = s[:len(s)-1]
 	}
 	v, ok := parseNumericString(strings.TrimSpace(s))
-	if !ok || v < 0 || v > float64(1<<62)/float64(mult) {
+	if !ok {
+		return 0, false
+	}
+	if v < 0 || v > float64(1<<62)/float64(mult) {
 		return 0, false
 	}
 	return int64(v * float64(mult)), true
@@ -186,7 +201,8 @@ func sniffFile(fh *multipart.FileHeader) (string, bool) {
 	defer func() { _ = fr.Close() }()
 	var head [512]byte
 	n, err := io.ReadFull(fr, head[:])
-	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+	shortFile := err == io.ErrUnexpectedEOF || err == io.EOF
+	if err != nil && !shortFile {
 		return "", false
 	}
 	return sniffMIME(head[:n]), true
@@ -250,7 +266,8 @@ func riffType(head []byte, sub string) bool {
 // looksText reports no WHATWG "binary data byte" in head; empty is not text.
 func looksText(head []byte) bool {
 	for _, c := range head {
-		if c <= 0x08 || c == 0x0B || (c >= 0x0E && c <= 0x1A) || (c >= 0x1C && c <= 0x1F) {
+		binary := c <= 0x08 || c == 0x0B || (c >= 0x0E && c <= 0x1A) || (c >= 0x1C && c <= 0x1F)
+		if binary {
 			return false
 		}
 	}
@@ -269,20 +286,23 @@ func looksText(head []byte) bool {
 func sniffText(head []byte) string {
 	t := head
 	// strip a UTF-8 BOM: browsers do before parsing, so markup behind it stays markup
-	if len(t) >= 3 && t[0] == 0xEF && t[1] == 0xBB && t[2] == 0xBF {
+	if bytes.HasPrefix(t, []byte("\xEF\xBB\xBF")) {
 		t = t[3:]
 	}
 	for len(t) > 0 && (t[0] == '\t' || t[0] == '\n' || t[0] == '\x0c' || t[0] == '\r' || t[0] == ' ') {
 		t = t[1:]
 	}
 	if len(t) >= 2 && t[0] == '<' {
-		switch c := t[1]; {
+		c := t[1]
+		letter := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+		tagOpen := c == '!' || c == '/' || letter
+		switch {
 		case c == '?':
 			if len(t) >= 5 && string(t[:5]) == "<?xml" {
 				return "text/xml"
 			}
 			return "text/html" // processing instruction / bogus comment
-		case c == '!' || c == '/' || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'):
+		case tagOpen:
 			return "text/html"
 		}
 	}

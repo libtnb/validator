@@ -4,10 +4,21 @@ import (
 	"fmt"
 )
 
+// registry holds a Validator's rules and filters by signature. Rules and
+// fallible rules share one namespace so an expression name resolves to
+// exactly one implementation.
 type registry struct {
 	rules    map[string]Rule
 	fallible map[string]FallibleRule
 	filters  map[string]Filter
+}
+
+func newRegistry() *registry {
+	return &registry{
+		rules:    make(map[string]Rule),
+		fallible: make(map[string]FallibleRule),
+		filters:  make(map[string]Filter),
+	}
 }
 
 func (r *registry) addRule(rule Rule) error {
@@ -56,12 +67,4 @@ func (r *registry) fallibleRule(sig string) (FallibleRule, bool) {
 func (r *registry) filter(sig string) (Filter, bool) {
 	f, ok := r.filters[sig]
 	return f, ok
-}
-
-func newRegistry() *registry {
-	return &registry{
-		rules:    make(map[string]Rule),
-		fallible: make(map[string]FallibleRule),
-		filters:  make(map[string]Filter),
-	}
 }

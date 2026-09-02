@@ -12,6 +12,8 @@ const (
 	tLeaf
 )
 
+// token is one lexed unit; name and args are set for tLeaf only, pos is the
+// byte offset in the source.
 type token struct {
 	typ  tokenType
 	name string

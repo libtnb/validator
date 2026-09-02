@@ -333,7 +333,7 @@ func TestCrossfieldContracts(t *testing.T) {
 func TestRequiredWithAll(t *testing.T) {
 	run := func(data map[string]any, rule string) bool {
 		vd := MustMap(data, map[string]string{"x": rule})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		return !vd.Fails()
 	}
 	// required only when BOTH a and b are present
@@ -370,7 +370,7 @@ func TestConditionalRuleArity(t *testing.T) {
 	}
 	// legal arity still compiles
 	ok := MustMap(map[string]any{"x": "v", "role": "admin"}, map[string]string{"x": "excluded_if:role,other"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("legal excluded_if must compile and pass: %v", ok.Errors().All())
 	}
@@ -379,7 +379,7 @@ func TestConditionalRuleArity(t *testing.T) {
 func TestExcludedFamily(t *testing.T) {
 	run := func(data map[string]any, rule string) bool {
 		vd := MustMap(data, map[string]string{"x": rule})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		return !vd.Fails()
 	}
 	// excluded_if: x must be empty when mode=off

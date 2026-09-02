@@ -11,7 +11,7 @@ import (
 func TestMessageParamSubstitution(t *testing.T) {
 	v := MustNew()
 	vd := v.MustMap(map[string]any{"age": "3"}, map[string]string{"age": "min:5"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	msg := vd.Errors().OneFor("age")
 	// {field}->age, {0}->5
 	if !strings.Contains(msg, "age") || !strings.Contains(msg, "5") {
@@ -25,7 +25,7 @@ func TestMessageParamSubstitution(t *testing.T) {
 func TestMessageAttributeAlias(t *testing.T) {
 	v := MustNew(WithAttributes(map[string]string{"email": "Email Address"}))
 	vd := v.MustMap(map[string]any{"email": "nope"}, map[string]string{"email": "email"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("email"); !strings.Contains(got, "Email Address") {
 		t.Errorf("attribute alias not applied: %q", got)
 	}
@@ -39,14 +39,14 @@ func TestMessageOverridePriority(t *testing.T) {
 
 	// field-level override wins for email
 	em := v.MustMap(map[string]any{}, map[string]string{"email": "required"})
-	em.Validate(context.Background())
+	_ = em.Validate(context.Background())
 	if got := em.Errors().OneFor("email"); got != "field-level message" {
 		t.Errorf("field-level override: %q", got)
 	}
 
 	// rule-level override for a different field
 	nm := v.MustMap(map[string]any{}, map[string]string{"name": "required"})
-	nm.Validate(context.Background())
+	_ = nm.Validate(context.Background())
 	if got := nm.Errors().OneFor("name"); got != "rule-level message" {
 		t.Errorf("rule-level override: %q", got)
 	}
@@ -55,7 +55,7 @@ func TestMessageOverridePriority(t *testing.T) {
 func TestMessageI18n(t *testing.T) {
 	v := MustNew(WithTranslation(translations.ZhHans()))
 	vd := v.MustMap(map[string]any{"email": "nope"}, map[string]string{"email": "email"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("email"); !strings.Contains(got, "必须是有效的邮箱地址") {
 		t.Errorf("i18n template not applied: %q", got)
 	}
@@ -66,7 +66,7 @@ func TestMessageI18n(t *testing.T) {
 func TestMessageI18nCompositeOr(t *testing.T) {
 	v := MustNew(WithTranslation(translations.ZhHans()))
 	vd := v.MustMap(map[string]any{"x": "!!"}, map[string]string{"x": "alpha || numeric"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	msgs := vd.Errors().Messages("x")
 	or, ok := msgs["||"]
 	if !ok {
@@ -83,7 +83,7 @@ func TestMessageOverrideBeatsTranslation(t *testing.T) {
 		WithMessages(map[string]string{"required": "custom wins"}),
 	)
 	vd := v.MustMap(map[string]any{}, map[string]string{"x": "required"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("x"); got != "custom wins" {
 		t.Errorf("WithMessages should beat WithTranslation: %q", got)
 	}
@@ -98,14 +98,14 @@ func TestTranslatorFunc(t *testing.T) {
 		return "", false
 	}))
 	vd := v.MustMap(map[string]any{}, map[string]string{"name": "required"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("name"); got != "dynamic: name needed" {
 		t.Errorf("translator func should supply the template, got %q", got)
 	}
 
 	// false falls through to the built-in template
 	fall := v.MustMap(map[string]any{"x": "nope"}, map[string]string{"x": "email"})
-	fall.Validate(context.Background())
+	_ = fall.Validate(context.Background())
 	if got := fall.Errors().OneFor("x"); !strings.Contains(got, "valid email") {
 		t.Errorf("a false from the translator func should fall back to built-in, got %q", got)
 	}
@@ -116,7 +116,7 @@ func TestTranslatorFunc(t *testing.T) {
 		WithTranslator(func(rule string) (string, bool) { return "from func", true }),
 	)
 	bd := both.MustMap(map[string]any{}, map[string]string{"y": "required"})
-	bd.Validate(context.Background())
+	_ = bd.Validate(context.Background())
 	if got := bd.Errors().OneFor("y"); got != "from map" {
 		t.Errorf("WithTranslation map should win over WithTranslator func, got %q", got)
 	}
@@ -142,7 +142,7 @@ func TestMessageJoinedParams(t *testing.T) {
 		map[string]any{"role": "root"},
 		map[string]string{"pin": "required_if:role,admin,root"},
 	)
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	msg := vd.Errors().OneFor("pin")
 	if !strings.Contains(msg, "admin, root") {
 		t.Errorf("required_if message must list every candidate value, got %q", msg)
@@ -156,7 +156,7 @@ func (rawArgFallibleRule) Message() string { return "r6raw failed" }
 func TestTransformFuncPanicRecovered(t *testing.T) {
 	v := MustNew(WithTransformFunc(func(string) string { panic("boom") }))
 	vd := v.MustValue("", "notblank")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Fails() {
 		t.Error("notblank on empty should fail")
 	}
@@ -164,7 +164,7 @@ func TestTransformFuncPanicRecovered(t *testing.T) {
 
 	pv := MustNew(WithParallel(1), WithTransformFunc(func(string) string { panic("boom") }))
 	pd := pv.MustMap(map[string]any{"a": "", "b": ""}, map[string]string{"a": "notblank", "b": "notblank"})
-	pd.Validate(context.Background())
+	_ = pd.Validate(context.Background())
 	if !pd.Fails() {
 		t.Error("expected failures under parallel")
 	}
@@ -207,7 +207,7 @@ func TestEmptyMessageFallback(t *testing.T) {
 	v := MustNew(WithoutBuiltinRules(),
 		WithRuleFunc("mr", func(*Field) bool { return false }, ""))
 	vd := v.MustValue("x", "mr")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("value"); got == "" {
 		t.Error("an empty rule message must fall back to a generic, non-blank message")
 	}
@@ -218,7 +218,7 @@ func (r failingFallibleRule) Message() string { return "forced fail" }
 func TestCustomFallibleRule(t *testing.T) {
 	v := MustNew(WithoutBuiltinRules(), WithFallibleRules(failingFallibleRule{sig: "alpha"}))
 	vd := v.MustValue("abc", "alpha")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Fails() {
 		t.Error("custom error rule should fail")
 	}
@@ -233,14 +233,14 @@ func TestAddMessagesPerValidation(t *testing.T) {
 	if err := vd.AddMessages(map[string]string{"required": "per-run"}); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("name"); got != "per-run" {
 		t.Errorf("per-validation override should beat WithMessages: %q", got)
 	}
 
 	// a sibling validation from the same Validator keeps the global message
 	sib := v.MustMap(map[string]any{}, map[string]string{"name": "required"})
-	sib.Validate(context.Background())
+	_ = sib.Validate(context.Background())
 	if got := sib.Errors().OneFor("name"); got != "global" {
 		t.Errorf("AddMessages must not leak to a sibling validation: %q", got)
 	}
@@ -254,7 +254,7 @@ func TestAddMessagesFieldRulePriority(t *testing.T) {
 		"email.required": "email specific",
 		"required":       "generic",
 	})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("email"); got != "email specific" {
 		t.Errorf("field.rule override should win: %q", got)
 	}
@@ -271,7 +271,7 @@ func TestAddMessagesMergeAndCopy(t *testing.T) {
 	_ = vd.AddMessages(src)
 	_ = vd.AddMessages(map[string]string{"b.required": "B"})
 	src["a.required"] = "MUTATED" // mutating the input after the call must not matter
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("a"); got != "A" {
 		t.Errorf("input map should be copied, got %q", got)
 	}
@@ -285,7 +285,7 @@ func TestAddMessagesBeatsTranslation(t *testing.T) {
 	v := MustNew(WithTranslation(translations.ZhHans()))
 	vd := v.MustMap(map[string]any{}, map[string]string{"x": "required"})
 	_ = vd.AddMessages(map[string]string{"required": "override wins"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("x"); got != "override wins" {
 		t.Errorf("AddMessages should beat WithTranslation: %q", got)
 	}
@@ -293,7 +293,7 @@ func TestAddMessagesBeatsTranslation(t *testing.T) {
 	nop := v.MustMap(map[string]any{}, map[string]string{"x": "required"})
 	_ = nop.AddMessages(nil)
 	_ = nop.AddMessages(map[string]string{})
-	nop.Validate(context.Background())
+	_ = nop.Validate(context.Background())
 	if got := nop.Errors().OneFor("x"); !strings.Contains(got, "必填") {
 		t.Errorf("empty AddMessages should be a no-op (translation kept): %q", got)
 	}

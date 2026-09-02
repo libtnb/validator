@@ -29,6 +29,12 @@ var (
 	_ Rule = (*excludesRule)(nil)
 	_ Rule = (*startsWithRule)(nil)
 	_ Rule = (*endsWithRule)(nil)
+
+	_ leafCompiler = (*alphaRule)(nil)
+	_ leafCompiler = (*alphanumRule)(nil)
+	_ leafCompiler = (*asciiRule)(nil)
+	_ leafCompiler = (*lowercaseRule)(nil)
+	_ leafCompiler = (*uppercaseRule)(nil)
 )
 
 type alphaRule struct{}
@@ -40,6 +46,8 @@ func (r *alphaRule) Passes(f *Field) bool {
 }
 
 func (r *alphaRule) Message() string { return "The {field} field must only contain letters." }
+
+func (r *alphaRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type alphanumRule struct{}
 
@@ -53,6 +61,8 @@ func (r *alphanumRule) Message() string {
 	return "The {field} field must only contain letters and numbers."
 }
 
+func (r *alphanumRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type asciiRule struct{}
 
 func (r *asciiRule) Signature() string { return "ascii" }
@@ -65,6 +75,8 @@ func (r *asciiRule) Message() string {
 	return "The {field} field must only contain single-byte alphanumeric characters and symbols."
 }
 
+func (r *asciiRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type lowercaseRule struct{}
 
 func (r *lowercaseRule) Signature() string { return "lowercase" }
@@ -75,6 +87,8 @@ func (r *lowercaseRule) Passes(f *Field) bool {
 
 func (r *lowercaseRule) Message() string { return "The {field} field must be lowercase." }
 
+func (r *lowercaseRule) compilePasses([]string) func(*Field) bool { return r.Passes }
+
 type uppercaseRule struct{}
 
 func (r *uppercaseRule) Signature() string { return "uppercase" }
@@ -84,6 +98,8 @@ func (r *uppercaseRule) Passes(f *Field) bool {
 }
 
 func (r *uppercaseRule) Message() string { return "The {field} field must be uppercase." }
+
+func (r *uppercaseRule) compilePasses([]string) func(*Field) bool { return r.Passes }
 
 type containsRule struct{}
 
@@ -125,20 +141,6 @@ func (r *endsWithRule) Passes(f *Field) bool {
 
 func (r *endsWithRule) Message() string { return "The {field} field must end with {0}." }
 
-var (
-	_ leafCompiler = (*alphaRule)(nil)
-	_ leafCompiler = (*alphanumRule)(nil)
-	_ leafCompiler = (*asciiRule)(nil)
-	_ leafCompiler = (*lowercaseRule)(nil)
-	_ leafCompiler = (*uppercaseRule)(nil)
-)
-
-func (r *alphaRule) compilePasses([]string) func(*Field) bool     { return r.Passes }
-func (r *alphanumRule) compilePasses([]string) func(*Field) bool  { return r.Passes }
-func (r *asciiRule) compilePasses([]string) func(*Field) bool     { return r.Passes }
-func (r *lowercaseRule) compilePasses([]string) func(*Field) bool { return r.Passes }
-func (r *uppercaseRule) compilePasses([]string) func(*Field) bool { return r.Passes }
-
 func runesAllPass(f *Field, ok func(rune) bool) bool {
 	if isEmptyV(f.Reflect()) {
 		return true
@@ -151,6 +153,8 @@ func runesAllPass(f *Field, ok func(rune) bool) bool {
 	return true
 }
 
+// substringMatch passes an empty value and a missing argument (nothing to
+// check), otherwise applies match to the string form.
 func substringMatch(f *Field, match func(s, arg string) bool) bool {
 	if isEmptyV(f.Reflect()) {
 		return true

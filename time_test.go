@@ -68,12 +68,12 @@ func TestDateLiteralCannotBeShadowed(t *testing.T) {
 		"expiry":     "2026-06-01",
 		"2026-01-01": "2027-01-01", // decoy key matching the literal
 	}, rules)
-	attack.Validate(context.Background())
+	_ = attack.Validate(context.Background())
 	if !attack.Fails() {
 		t.Error("a user key matching the literal date must not shadow the cutoff")
 	}
 	good := MustMap(map[string]any{"expiry": "2025-06-01", "2026-01-01": "1990-01-01"}, rules)
-	good.Validate(context.Background())
+	_ = good.Validate(context.Background())
 	if good.Fails() {
 		t.Errorf("an in-range value must pass regardless of decoy keys: %v", good.Errors().All())
 	}
@@ -90,7 +90,7 @@ func TestSometimesStructNilCollectionSkips(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(&Patch{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("a nil struct collection is absent under sometimes: %v", vd.Errors().All())
 	}
@@ -99,7 +99,7 @@ func TestSometimesStructNilCollectionSkips(t *testing.T) {
 		Tags []string `validate:"sometimes && filled"`
 	}
 	present := v.MustStruct(&Strict{Tags: []string{}})
-	present.Validate(context.Background())
+	_ = present.Validate(context.Background())
 	if !present.Fails() {
 		t.Error("a non-nil empty collection is present: filled must run and reject it")
 	}
@@ -112,12 +112,12 @@ func TestAfterEndToEndStruct(t *testing.T) {
 	}
 	v := MustNew()
 	ok := v.MustStruct(&Booking{Start: "2026-01-01", End: "2026-02-01"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Fatalf("valid booking failed: %v", ok.Errors().All())
 	}
 	bad := v.MustStruct(&Booking{Start: "2026-02-01", End: "2026-01-01"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Fatal("End before Start must fail after:Start")
 	}
@@ -147,7 +147,7 @@ func TestTimeEmptyReferenceFailsClosed(t *testing.T) {
 		t.Error("after:Start with a zero time.Time sibling must fail closed")
 	}
 	empty := MustValue("2026-01-01", "after:")
-	empty.Validate(context.Background())
+	_ = empty.Validate(context.Background())
 	if !empty.Fails() {
 		t.Error("a blank literal arg must fail closed")
 	}

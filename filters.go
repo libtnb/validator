@@ -36,6 +36,7 @@ var (
 	_ Filter = (*stringFilter)(nil)
 )
 
+// trimFilter trims whitespace, or the cutset given as argument ("trim:xy").
 type trimFilter struct{}
 
 func (f *trimFilter) Signature() string { return "trim" }
@@ -96,6 +97,8 @@ func (f *titleFilter) Handle(val any, args ...string) (any, error) {
 	return titleCase(conv.ToString(val)), nil
 }
 
+// intFilter converts to int64 through conv.ToInt; overflow and unparsable
+// input are filter failures, never a silent zero.
 type intFilter struct{}
 
 func (f *intFilter) Signature() string { return "int" }

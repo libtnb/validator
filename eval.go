@@ -12,9 +12,25 @@ import (
 	"github.com/libtnb/validator/conv"
 )
 
+// This file is the evaluation engine. A compiledField runs in two modes:
+// evalCompiledField collects diagnostics for Validate, and fieldPasses
+// answers Valid's yes/no without allocating. Both take a pooled Field, honor
+// "sometimes" absence, run the container rules on the filtered value, then
+// dive into each element of the raw collection. Dive elements are probed
+// with the fast path first so the "field[i]" key is built only for failures,
+// and map elements get deterministic labels. Rule and reflection panics are
+// recovered into *RuleError.
+
 var fieldPool = sync.Pool{New: func() any { return &Field{} }}
 
-func (vd *Validation) evalField(ctx context.Context, name, expr string, dst []FieldError) ([]FieldError, error) {
+// evalField is the slow path for rules mutated after construction: it splits
+// and compiles the expression on demand (cached) before evaluating it.
+func (vd *Validation) evalField(
+	ctx context.Context,
+	name string,
+	expr string,
+	dst []FieldError,
+) ([]FieldError, error) {
 	ds := vd.validator.splitDive(expr)
 	if ds.err != nil {
 		return dst, fmt.Errorf("validator: field %q: %w", name, ds.err)
@@ -52,7 +68,8 @@ func (vd *Validation) evalField(ctx context.Context, name, expr string, dst []Fi
 	)
 }
 
-// Reflection panics become execution errors.
+// evalCompiledField appends the field's failures to dst. Reflection panics
+// become execution errors.
 func (vd *Validation) evalCompiledField(
 	ctx context.Context,
 	cf compiledField,
@@ -79,34 +96,45 @@ func (vd *Validation) evalCompiledField(
 		if cf.hasDive {
 			cval = vd.rawValue(cf)
 		}
-		out, err = vd.evalCompiled(ctx, cf.name, cf.name, cf.container, cval, out)
+		out, err = vd.evalCompiled(
+			ctx,
+			cf.name,
+			cf.name,
+			cf.container,
+			cval,
+			out,
+		)
 		if err != nil {
 			return out, err
 		}
 	}
 	if cf.hasDive && cf.element != nil {
 		// dive uses the raw collection; filtering would stringify it.
-		out, err = vd.evalDive(ctx, cf.name, cf.element, vd.rawValue(cf), out)
+		out, err = vd.evalDive(
+			ctx,
+			cf.name,
+			cf.element,
+			vd.rawValue(cf),
+			out,
+		)
 	}
 	return out, err
 }
 
-// sometimes distinguishes a missing map key from an explicit null. Struct
-// inputs cannot preserve that distinction, so nil pointers count as absent.
+// sometimesAbsent reports whether a "sometimes" field is skipped; the source
+// decides what absence means (a missing map key, a nil struct pointer).
 func (vd *Validation) sometimesAbsent(cf compiledField) bool {
 	if cf.container == nil || !cf.container.sometimes {
 		return false
 	}
-	if vd.ssPlan != nil {
-		return !vd.rawValue(cf).IsValid()
-	}
-	_, found := vd.srcLookup(cf.name)
-	return !found
+	return vd.src.absent(cf.name)
 }
 
+// rawValue reads the field before filters. A struct plan carries the index
+// path, which skips the by-name lookup.
 func (vd *Validation) rawValue(cf compiledField) reflect.Value {
 	if cf.index != nil {
-		return vd.valueByIndex(cf.index)
+		return vd.ss.byIndex(cf.index)
 	}
 	v, _ := vd.srcLookup(cf.name)
 	return v
@@ -121,25 +149,14 @@ func (vd *Validation) containerValue(cf compiledField) reflect.Value {
 	return vd.rawValue(cf)
 }
 
-func (vd *Validation) valueByIndex(index []int) reflect.Value {
-	fv := vd.ssVal
-	for _, idx := range index {
-		sv, ok := derefToStruct(fv)
-		if !ok {
-			return reflect.Value{}
-		}
-		fv = sv.Field(idx)
-	}
-	return getValueV(fv)
-}
-
 func (vd *Validation) diag(field, msg string) FieldError {
 	return FieldError{Field: field, Message: msg}
 }
 
-// Rule panics become execution errors.
-// name is the error key; scope is the cross-field identity (the container name
-// for dive elements) so sibling resolution matches the fast path exactly.
+// evalCompiled runs one compiled program in diagnostic mode over a pooled
+// Field; rule panics become execution errors. name is the error key; scope
+// is the cross-field identity (the container name for dive elements) so
+// sibling resolution matches the fast path exactly.
 func (vd *Validation) evalCompiled(
 	ctx context.Context,
 	name string,
@@ -181,20 +198,38 @@ func (vd *Validation) evalDive(
 			ev := unwrapValue(val.Index(i))
 			// fast probe first: the "field[i]" key is built only for a failing
 			// element; custom rules must be deterministic.
-			passes, err := vd.exprPasses(ctx, name, element, ev)
+			passes, err := vd.exprPasses(
+				ctx,
+				name,
+				element,
+				ev,
+			)
 			if err != nil {
 				return dst, err
 			}
 			if passes {
 				continue
 			}
-			dst, err = vd.evalCompiled(ctx, name+"["+strconv.Itoa(i)+"]", name, element, ev, dst)
+			dst, err = vd.evalCompiled(
+				ctx,
+				name+"["+strconv.Itoa(i)+"]",
+				name,
+				element,
+				ev,
+				dst,
+			)
 			if err != nil {
 				return dst, err
 			}
 		}
 	case reflect.Map:
-		return vd.evalDiveMap(ctx, name, element, val, dst)
+		return vd.evalDiveMap(
+			ctx,
+			name,
+			element,
+			val,
+			dst,
+		)
 	default:
 		// non-collection: fail-closed if non-empty, else skip (omitempty)
 		if !IsEmptyValue(val) {
@@ -204,8 +239,8 @@ func (vd *Validation) evalDive(
 	return dst, nil
 }
 
-// MapRange avoids MapIndex with NaN keys. Type and ordinal suffixes keep
-// rendered key collisions distinct.
+// evalDiveMap dives into a map. MapRange avoids MapIndex with NaN keys; type
+// and ordinal suffixes keep rendered key collisions distinct.
 func (vd *Validation) evalDiveMap(
 	ctx context.Context,
 	name string,
@@ -224,7 +259,12 @@ func (vd *Validation) evalDiveMap(
 		k, v := it.Key(), it.Value()
 		// unwrap so rules see the pointee, matching every source
 		ev := unwrapValue(v)
-		passes, err := vd.exprPasses(ctx, name, element, ev)
+		passes, err := vd.exprPasses(
+			ctx,
+			name,
+			element,
+			ev,
+		)
 		if err != nil {
 			return dst, err
 		}
@@ -263,7 +303,14 @@ func (vd *Validation) evalDiveMap(
 		}
 		used[label] = true
 		var err error
-		dst, err = vd.evalCompiled(ctx, name+"["+label+"]", name, element, e.val, dst)
+		dst, err = vd.evalCompiled(
+			ctx,
+			name+"["+label+"]",
+			name,
+			element,
+			e.val,
+			dst,
+		)
 		if err != nil {
 			return dst, err
 		}
@@ -271,6 +318,8 @@ func (vd *Validation) evalDiveMap(
 	return dst, nil
 }
 
+// validFast is Valid's verdict-only pass: it stops at the first failing
+// field and never builds error keys or messages.
 func (vd *Validation) validFast(ctx context.Context) (ok bool, err error) {
 	if ctx == nil {
 		return false, ErrNilContext
@@ -278,9 +327,8 @@ func (vd *Validation) validFast(ctx context.Context) (ok bool, err error) {
 	if err := context.Cause(ctx); err != nil {
 		return false, err
 	}
-	// Fail closed on any rule/dive panic. Valid() builds from struct tags only
-	// (applyStructTags sets rules, never filters), so the fast path carries no
-	// filters.
+	// Fail closed on any rule/dive panic. Valid() attaches the struct plan's
+	// rules snapshot and never filters, so the fast path carries no filters.
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			ok = false
@@ -288,22 +336,13 @@ func (vd *Validation) validFast(ctx context.Context) (ok bool, err error) {
 		}
 	}()
 	if vd.rulesShared {
-		var plan []compiledField
-		switch {
-		case vd.ssPlan != nil:
-			plan = vd.ssPlan.execPlan
-		case vd.srcPlan != nil:
-			plan = vd.srcPlan.plan
-		}
-		if plan != nil {
-			for i := range plan {
-				passed, err := vd.fieldPasses(ctx, plan[i])
-				if err != nil || !passed {
-					return false, err
-				}
+		for i := range vd.plan {
+			passed, err := vd.fieldPasses(ctx, vd.plan[i])
+			if err != nil || !passed {
+				return false, err
 			}
-			return true, nil
 		}
+		return true, nil
 	}
 	// slow path (AddRules-mutated): split+compile per field on demand
 	for name, expr := range vd.rules {
@@ -330,13 +369,23 @@ func (vd *Validation) fieldPasses(ctx context.Context, cf compiledField) (bool, 
 		if cf.hasDive {
 			cval = vd.rawValue(cf)
 		}
-		passed, err := vd.exprPasses(ctx, cf.name, cf.container, cval)
+		passed, err := vd.exprPasses(
+			ctx,
+			cf.name,
+			cf.container,
+			cval,
+		)
 		if err != nil || !passed {
 			return false, err
 		}
 	}
 	if cf.hasDive && cf.element != nil {
-		passed, err := vd.divePasses(ctx, cf.name, cf.element, vd.rawValue(cf))
+		passed, err := vd.divePasses(
+			ctx,
+			cf.name,
+			cf.element,
+			vd.rawValue(cf),
+		)
 		if err != nil || !passed {
 			return false, err
 		}
@@ -344,6 +393,8 @@ func (vd *Validation) fieldPasses(ctx context.Context, cf compiledField) (bool, 
 	return true, nil
 }
 
+// exprPasses runs one compiled program in fast mode over a pooled Field;
+// rule panics become execution errors.
 func (vd *Validation) exprPasses(
 	ctx context.Context,
 	name string,
@@ -375,14 +426,24 @@ func (vd *Validation) divePasses(
 	switch val.Kind() {
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < val.Len(); i++ {
-			passed, err := vd.exprPasses(ctx, name, element, unwrapValue(val.Index(i)))
+			passed, err := vd.exprPasses(
+				ctx,
+				name,
+				element,
+				unwrapValue(val.Index(i)),
+			)
 			if err != nil || !passed {
 				return false, err
 			}
 		}
 	case reflect.Map:
 		for it := val.MapRange(); it.Next(); {
-			passed, err := vd.exprPasses(ctx, name, element, unwrapValue(it.Value()))
+			passed, err := vd.exprPasses(
+				ctx,
+				name,
+				element,
+				unwrapValue(it.Value()),
+			)
 			if err != nil || !passed {
 				return false, err
 			}

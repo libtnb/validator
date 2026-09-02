@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Release notes for v0.4.3 and earlier are published on [GitHub Releases](https://github.com/libtnb/validator/releases).
+
+## [Unreleased]
+
+## [v0.5.0] - 2026-09-02
+
+### Changed
+
+- `Values` maps a key that appears more than once to a `[]string`, so repeated form parameters validate with `dive` and bind into slice fields.
+- The sentinel errors and the `RuleError`, `RulesError` and `BindError` types are consolidated in `errors.go`; names and package are unchanged, so importers need no source change.
+- The expression and plan caches insert in O(1) and are cleared at 10000 entries instead of copying the whole table on every insert.
+- `regex` and `not_regex` compile their pattern once per expression.
+- `is.TimeZone` caches lookups.
+
+### Fixed
+
+- `Map` with a string-keyed map such as `map[string]string` no longer renders, sorts and boxes every entry.
+- Building rule text per request no longer costs a copy of every cached expression.
+
+### Other (dependencies, CI, tools...)
+
+- Input sources are unified behind an internal source interface.
+- `data.go` renamed to `bind.go`.
+- `runtime_error.go` merged into `errors.go`.
+
+[Unreleased]: https://github.com/libtnb/validator/compare/v0.5.0...HEAD
+[v0.5.0]: https://github.com/libtnb/validator/compare/v0.4.3...v0.5.0

@@ -23,7 +23,7 @@ func validResult(t *testing.T, validator *Validator, data any) bool {
 
 func TestErrorsReturnCopy(t *testing.T) {
 	vd := MustMap(map[string]any{}, map[string]string{"a": "required"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	all := vd.Errors().All()
 	delete(all, "a")
 	if !vd.Errors().Has("a") {
@@ -75,13 +75,13 @@ func TestStringerPanicContained(t *testing.T) {
 		_, _ = v.Valid(t.Context(), map[crashStringer]string{{}: "x"})
 	})
 	mustNotPanic("Struct", func() { _, _ = v.Struct(data) })
-	mustNotPanic("Map+Validate", func() { v.MustMap(data, nil).Validate(context.Background()) })
+	mustNotPanic("Map+Validate", func() { _ = v.MustMap(data, nil).Validate(context.Background()) })
 	mustNotPanic("prepareFilters via dotted filter", func() {
 		vd := v.MustMap(map[string]any{"outer": map[string]crashStringer{"b": {}}}, map[string]string{"outer.b": "alpha"})
 		if err := vd.AddFilters("outer.b", "trim"); err != nil {
 			t.Fatal(err)
 		}
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 	})
 
 	// dive over a map with panicking value Stringers: fast and diag must agree.
@@ -93,7 +93,7 @@ func TestStringerPanicContained(t *testing.T) {
 	mustNotPanic("Valid(dive map)", func() { fastOK, _ = v.Valid(t.Context(), dh) })
 	mustNotPanic("Validate(dive map)", func() {
 		vd := v.MustStruct(dh)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		diagFails = vd.Fails()
 	})
 	if fastOK == diagFails {
@@ -126,7 +126,7 @@ func TestNestedStringerPanicContained(t *testing.T) {
 	mustNotPanic("Valid(map[string]bombHolder)", func() { _, _ = v.Valid(t.Context(), map[string]bombHolder{"k": {}}) })
 	mustNotPanic("Valid(map[string][]nestedBomb)", func() { _, _ = v.Valid(t.Context(), map[string][]nestedBomb{"k": {{}}}) })
 	mustNotPanic("MustMap(map[string]bombHolder)+Validate", func() {
-		v.MustMap(map[string]bombHolder{"k": {}}, nil).Validate(context.Background())
+		_ = v.MustMap(map[string]bombHolder{"k": {}}, nil).Validate(context.Background())
 	})
 
 	// a rule that panics WITH a bomb: the recovery's own message formatting
@@ -135,7 +135,7 @@ func TestNestedStringerPanicContained(t *testing.T) {
 		WithRuleFunc("boom", func(*Field) bool { panic(nestedBomb{}) }, "m"))
 	mustNotPanic("rule panicking with a bomb value", func() {
 		vd := rv.MustMap(map[string]any{"a": "x"}, map[string]string{"a": "boom"})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if !vd.Fails() {
 			t.Error("the panicking rule must degrade to a field error")
 		}
@@ -148,7 +148,7 @@ func TestNestedStringerPanicContained(t *testing.T) {
 		if err := vd.AddFilters("a", "bombf"); err != nil {
 			t.Fatal(err)
 		}
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if !vd.Fails() {
 			t.Error("the panicking filter must surface as a field error")
 		}
@@ -165,7 +165,7 @@ func TestAddRuleParenthesized(t *testing.T) {
 	// an appended rule must parenthesize the whole expression, not be swallowed by a top-level ||.
 	vd := v.MustMap(map[string]any{}, map[string]string{"a": "alpha || numeric"})
 	_ = vd.AddRules("a", "required")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("a") {
 		t.Errorf("AddRule(required) must apply to the whole expression, got %v", vd.Errors().All())
 	}
@@ -209,7 +209,7 @@ func TestRegexMatchConsolidation(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		v.Validate(context.Background())
+		_ = v.Validate(context.Background())
 		if v.Fails() != c.wantFail {
 			t.Errorf("%s on %q: fails=%v want %v (%v)", c.rule, c.val, v.Fails(), c.wantFail, v.Errors().All())
 		}
@@ -232,14 +232,14 @@ func TestParsesAsTimeConsolidation(t *testing.T) {
 	}
 	for _, c := range cases {
 		v := MustValue(c.val, c.rule)
-		v.Validate(context.Background())
+		_ = v.Validate(context.Background())
 		if v.Fails() != c.wantFail {
 			t.Errorf("%s on %q: fails=%v want %v (%v)", c.rule, c.val, v.Fails(), c.wantFail, v.Errors().All())
 		}
 	}
 	// a real time.Time is accepted
 	tv := MustValue(time.Now(), "date")
-	tv.Validate(context.Background())
+	_ = tv.Validate(context.Background())
 	if tv.Fails() {
 		t.Errorf("a real time.Time should pass date, got %v", tv.Errors().All())
 	}
@@ -287,9 +287,9 @@ func TestNilStructPointerAppliesTags(t *testing.T) {
 	}
 	var u *User // nil pointer
 	nilVD := MustStruct(u)
-	nilVD.Validate(context.Background())
+	_ = nilVD.Validate(context.Background())
 	zeroVD := MustStruct(User{})
-	zeroVD.Validate(context.Background())
+	_ = zeroVD.Validate(context.Background())
 	if !nilVD.Fails() {
 		t.Error("a nil *struct must apply its tags (notblank fails on the zero Email), not bypass validation")
 	}
@@ -303,7 +303,7 @@ func TestNilStructPointerAppliesTags(t *testing.T) {
 	}
 	var a *Acct
 	sd := MustNew(WithStrictRequired()).MustStruct(a)
-	sd.Validate(context.Background())
+	_ = sd.Validate(context.Background())
 	if !sd.Fails() {
 		t.Error("a nil *struct under strict required must fail (zero Name), not bypass")
 	}
@@ -329,7 +329,7 @@ func (rawArgFallibleRule) Validate(f *Field) (bool, error) {
 func TestFallibleRuleRawArg(t *testing.T) {
 	v := MustNew(WithFallibleRules(rawArgFallibleRule{}))
 	vd := v.MustValue("x", `r6raw:a,b`)
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("a fallible rule with IsRawArg must receive the raw unsplit arg, got %v", vd.Errors().All())
 	}
@@ -338,7 +338,7 @@ func TestFallibleRuleRawArg(t *testing.T) {
 // an all-failing OR chain surfaces one "||" parent in the public set; any satisfied branch passes.
 func TestOrChainAggregation(t *testing.T) {
 	allFail := MustValue("ZZZ", "in:a || in:b || in:c || in:d")
-	allFail.Validate(context.Background())
+	_ = allFail.Validate(context.Background())
 	if !allFail.Fails() {
 		t.Error("an all-failing OR chain must fail")
 	}
@@ -347,7 +347,7 @@ func TestOrChainAggregation(t *testing.T) {
 		t.Errorf("an all-failing OR must surface the || parent, got %v", got)
 	}
 	oneOK := MustValue("c", "in:a || in:b || in:c || in:d")
-	oneOK.Validate(context.Background())
+	_ = oneOK.Validate(context.Background())
 	if oneOK.Fails() {
 		t.Errorf("an OR chain with a satisfied branch must pass, got %v", oneOK.Errors().All())
 	}
@@ -365,7 +365,7 @@ func TestOrChainNoQuadraticBlowup(t *testing.T) {
 	expr := b.String()
 	completesWithin(t, "large all-failing OR chain", func() {
 		v := MustValue("zzz", expr)
-		v.Validate(context.Background())
+		_ = v.Validate(context.Background())
 		if !v.Fails() {
 			t.Error("the all-failing OR chain should fail")
 		}
@@ -377,7 +377,7 @@ func TestAddRuleOrRuleParenthesized(t *testing.T) {
 	v := MustNew()
 	vd := v.MustMap(map[string]any{"a": "123"}, map[string]string{"a": "boolean"})
 	_ = vd.AddRules("a", "alpha || numeric")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	// "boolean && (alpha || numeric)" fails "123"; without the paren it would pass via numeric.
 	if !vd.Errors().Has("a") {
 		t.Errorf("an added || rule must be parenthesized when ANDed; got no error: %v", vd.Errors().All())
@@ -387,7 +387,7 @@ func TestAddRuleOrRuleParenthesized(t *testing.T) {
 // Errors is a pure collection (no error embed); Err() is nil on success.
 func TestErrorsPureCollectionAndErr(t *testing.T) {
 	ok := MustMap(map[string]any{"a": "x"}, map[string]string{"a": "alpha"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Err() != nil {
 		t.Errorf("Err() must be nil on success, got %v", ok.Err())
 	}
@@ -399,7 +399,7 @@ func TestErrorsPureCollectionAndErr(t *testing.T) {
 	}
 
 	bad := MustMap(map[string]any{"a": "9"}, map[string]string{"a": "alpha"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if err := bad.Err(); err == nil {
 		t.Error("Err() must be non-nil on failure")
 	} else if err.Error() == "" {
@@ -444,7 +444,7 @@ func TestLiteralBracketFieldNoLeak(t *testing.T) {
 		WithAttributes(map[string]string{"items": "Items"}),
 	)
 	vd := v.MustMap(map[string]any{"items[0]": "9"}, map[string]string{"items[0]": "alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	got := vd.Errors().OneFor("items[0]")
 	if got == "LEAKED" || strings.Contains(got, "Items") {
 		t.Errorf("a literal field items[0] must NOT inherit items.* config, got %q", got)
@@ -467,7 +467,7 @@ func TestDashStructSubtreeNotValidated(t *testing.T) {
 		Nested Inner  `validate:"-"`
 	}
 	vd := MustStruct(Outer{Name: "ok", Nested: Inner{Email: "not-an-email"}})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf(`validate:"-" struct must skip its whole subtree's validation, got %v`, vd.Errors().All())
 	}
@@ -489,7 +489,7 @@ func TestDashStructSubtreeNotValidated(t *testing.T) {
 		Name  string `validate:"required"`
 	}
 	vd2 := MustStruct(T{Embed: Embed{Score: 5}, Name: "n"})
-	vd2.Validate(context.Background())
+	_ = vd2.Validate(context.Background())
 	if vd2.Fails() {
 		t.Errorf(`validate:"-" embedded must skip its subtree's validation, got %v`, vd2.Errors().All())
 	}
@@ -498,7 +498,7 @@ func TestDashStructSubtreeNotValidated(t *testing.T) {
 // a whitespace-only rule expression is a no-op (like "").
 func TestWhitespaceExprNoOp(t *testing.T) {
 	vd := MustMap(map[string]any{"a": "x"}, map[string]string{"a": "   "})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("a whitespace-only rule expression should be a no-op, got %v", vd.Errors().All())
 	}
@@ -506,7 +506,7 @@ func TestWhitespaceExprNoOp(t *testing.T) {
 		X string `validate:" "`
 	}
 	sv := MustStruct(S{X: "y"})
-	sv.Validate(context.Background())
+	_ = sv.Validate(context.Background())
 	if sv.Fails() {
 		t.Errorf("a whitespace validate tag should be a no-op, got %v", sv.Errors().All())
 	}
@@ -520,7 +520,7 @@ func TestAddRulesWhitespaceNoOp(t *testing.T) {
 	if err := vd.AddRules("x", "   "); err != nil {
 		t.Errorf("AddRules with a whitespace-only rule should be a no-op, got error: %v", err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("a whitespace AddRules should not produce a validation error, got %v", vd.Errors().All())
 	}
@@ -532,7 +532,7 @@ func TestAddRulesOntoWhitespaceExisting(t *testing.T) {
 	if err := vd.AddRules("x", "alpha"); err != nil {
 		t.Fatalf("AddRules onto a whitespace-existing field should not error: %v", err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("x") {
 		t.Errorf("the added alpha rule should apply (9 fails alpha); got %v", vd.Errors().All())
 	}
@@ -580,7 +580,7 @@ func TestValid(t *testing.T) {
 				t.Errorf("Valid() = %v, want %v", got, c.want)
 			}
 			vd := v.MustStruct(c.data)
-			vd.Validate(context.Background())
+			_ = vd.Validate(context.Background())
 			if (!vd.Fails()) != got {
 				t.Errorf("Valid()=%v disagrees with MustStruct().Fails()=%v", got, vd.Fails())
 			}
@@ -612,7 +612,7 @@ func TestMapPlanCacheFreshness(t *testing.T) {
 	v := MustNew()
 	rules := map[string]string{"a": "alpha"}
 	one := v.MustMap(map[string]any{"a": "abc"}, rules)
-	one.Validate(context.Background())
+	_ = one.Validate(context.Background())
 	if one.Fails() {
 		t.Fatalf("alpha should pass, got %v", one.Errors().All())
 	}
@@ -620,7 +620,7 @@ func TestMapPlanCacheFreshness(t *testing.T) {
 	// mutate the same map object: the next validation must follow the new content
 	rules["a"] = "numeric"
 	two := v.MustMap(map[string]any{"a": "abc"}, rules)
-	two.Validate(context.Background())
+	_ = two.Validate(context.Background())
 	if !two.Fails() {
 		t.Error("a mutated caller rules map must not be served the stale plan")
 	}
@@ -628,14 +628,14 @@ func TestMapPlanCacheFreshness(t *testing.T) {
 	// Validators have independent immutable rule registries.
 	rv := MustNew()
 	r1 := rv.MustMap(map[string]any{"x": "abc"}, map[string]string{"x": "alpha"})
-	r1.Validate(context.Background())
+	_ = r1.Validate(context.Background())
 	if r1.Fails() {
 		t.Fatal("builtin alpha should pass")
 	}
 	overridden := MustNew(WithoutBuiltinRules(),
 		WithRuleFunc("alpha", func(*Field) bool { return false }, "m"))
 	r2 := overridden.MustMap(map[string]any{"x": "abc"}, map[string]string{"x": "alpha"})
-	r2.Validate(context.Background())
+	_ = r2.Validate(context.Background())
 	if !r2.Fails() {
 		t.Error("custom immutable registry did not use its alpha rule")
 	}
@@ -647,11 +647,11 @@ func TestMapPlanCacheFreshness(t *testing.T) {
 		t.Fatal(err)
 	}
 	vb := v.MustMap(map[string]any{"y": "abc"}, shared)
-	vb.Validate(context.Background())
+	_ = vb.Validate(context.Background())
 	if vb.Fails() {
 		t.Errorf("AddRules on a sibling validation must not leak into the shared plan, got %v", vb.Errors().All())
 	}
-	va.Validate(context.Background())
+	_ = va.Validate(context.Background())
 	if !va.Fails() {
 		t.Error("the AddRules validation itself must enforce the added rule")
 	}
@@ -723,7 +723,7 @@ func TestCustomRulesAndFieldAccessors(t *testing.T) {
 
 	check := func(name string, vd *Validation, wantPass bool) {
 		t.Helper()
-		vd.Validate(ctx)
+		_ = vd.Validate(ctx)
 		if vd.Fails() == wantPass {
 			t.Errorf("%s: Fails()=%v, want pass=%v (%v)", name, vd.Fails(), wantPass, vd.Errors().All())
 		}
@@ -796,17 +796,17 @@ func TestSometimes(t *testing.T) {
 	v := MustNew()
 
 	absent := v.MustMap(map[string]any{}, rules)
-	absent.Validate(context.Background())
+	_ = absent.Validate(context.Background())
 	if absent.Fails() {
 		t.Errorf("absent key must skip sometimes-guarded rules: %v", absent.Errors().All())
 	}
 	bad := v.MustMap(map[string]any{"email": "nope"}, rules)
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("present key must run the full chain")
 	}
 	good := v.MustMap(map[string]any{"email": "a@b.com"}, rules)
-	good.Validate(context.Background())
+	_ = good.Validate(context.Background())
 	if good.Fails() {
 		t.Errorf("valid present value must pass: %v", good.Errors().All())
 	}
@@ -816,13 +816,13 @@ func TestSometimes(t *testing.T) {
 		Name *string `validate:"sometimes && required && min:3"`
 	}
 	np := v.MustStruct(&Patch{})
-	np.Validate(context.Background())
+	_ = np.Validate(context.Background())
 	if np.Fails() {
 		t.Errorf("nil pointer + sometimes must skip: %v", np.Errors().All())
 	}
 	short := "ab"
 	sp := v.MustStruct(&Patch{Name: &short})
-	sp.Validate(context.Background())
+	_ = sp.Validate(context.Background())
 	if !sp.Fails() {
 		t.Error("present pointer must validate min:3")
 	}
@@ -841,17 +841,17 @@ func TestSometimesExplicitNull(t *testing.T) {
 	rules := map[string]string{"email": "sometimes && required && email"}
 
 	null := MustJSON(`{"email": null}`, rules)
-	null.Validate(context.Background())
+	_ = null.Validate(context.Background())
 	if !null.Fails() {
 		t.Error("explicit JSON null must fail required, not skip as absent")
 	}
 	mapNil := MustMap(map[string]any{"email": nil}, rules)
-	mapNil.Validate(context.Background())
+	_ = mapNil.Validate(context.Background())
 	if !mapNil.Fails() {
 		t.Error("a present nil map value must fail required")
 	}
 	missing := MustJSON(`{}`, rules)
-	missing.Validate(context.Background())
+	_ = missing.Validate(context.Background())
 	if missing.Fails() {
 		t.Errorf("a truly missing key must still skip: %v", missing.Errors().All())
 	}
@@ -861,12 +861,12 @@ func TestSometimesExplicitNull(t *testing.T) {
 func TestSometimesDive(t *testing.T) {
 	rules := map[string]string{"tags": "sometimes && required && dive && min:2"}
 	absent := MustMap(map[string]any{}, rules)
-	absent.Validate(context.Background())
+	_ = absent.Validate(context.Background())
 	if absent.Fails() {
 		t.Errorf("absent collection must skip dive rules: %v", absent.Errors().All())
 	}
 	bad := MustMap(map[string]any{"tags": []any{"ok", "x"}}, rules)
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("present collection must dive-validate elements")
 	}
@@ -931,24 +931,24 @@ func TestStringRuleOption(t *testing.T) {
 	}, "{field} must start with {0}"))
 
 	bad := v.MustMap(map[string]any{"x": "world"}, map[string]string{"x": "prefixed:hello"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("prefixed:hello must fail on world")
 	}
 	good := v.MustMap(map[string]any{"x": "helloworld"}, map[string]string{"x": "prefixed:hello"})
-	good.Validate(context.Background())
+	_ = good.Validate(context.Background())
 	if good.Fails() {
 		t.Errorf("prefixed:hello must pass on helloworld: %v", good.Errors().All())
 	}
 	// omitempty is pre-applied: empty value never reaches fn
 	empty := v.MustMap(map[string]any{"x": ""}, map[string]string{"x": "prefixed:hello"})
-	empty.Validate(context.Background())
+	_ = empty.Validate(context.Background())
 	if empty.Fails() {
 		t.Error("WithStringRule must skip empty values")
 	}
 	// non-string values arrive rendered as strings
 	num := v.MustMap(map[string]any{"x": 12345}, map[string]string{"x": "prefixed:123"})
-	num.Validate(context.Background())
+	_ = num.Validate(context.Background())
 	if num.Fails() {
 		t.Errorf("numeric value must render as string for fn: %v", num.Errors().All())
 	}
@@ -983,7 +983,7 @@ func TestDescribeRulesStructField(t *testing.T) {
 
 func TestErrorsItemsAndAsErrors(t *testing.T) {
 	vd := MustMap(map[string]any{"age": "3"}, map[string]string{"age": "min:5", "name": "required"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	items := vd.Errors().Items()
 	if len(items) != 2 {
 		t.Fatalf("want 2 items, got %d: %v", len(items), items)

@@ -36,6 +36,9 @@ func unwrap(v any) any {
 	return rv.Interface()
 }
 
+// unwrapValue dereferences pointer/interface chains to the value rules see;
+// a nil at any layer, including a nil map, slice, chan or func, becomes an
+// invalid Value so "absent" has one representation.
 func unwrapValue(rv reflect.Value) reflect.Value {
 	for range maxDerefDepth {
 		if !rv.IsValid() {
@@ -75,6 +78,9 @@ func valToAny(rv reflect.Value) any {
 	return rv.Interface()
 }
 
+// getValueV unwraps a struct field, reading unexported fields through an
+// addressable alias (WithPrivateFieldValidation) or, failing that, copying
+// scalar kinds so rules can still inspect them.
 func getValueV(val reflect.Value) reflect.Value {
 	if val.CanInterface() {
 		return unwrapValue(val)

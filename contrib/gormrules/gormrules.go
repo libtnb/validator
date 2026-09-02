@@ -1,6 +1,10 @@
-// Package gormrules provides exists and not_exists validator rules backed by
-// GORM. Expressions use table and column arguments, for example
-// "not_exists:users,phone,email".
+// Package gormrules provides the database-backed exists and not_exists
+// rules for the validator, implemented as FallibleRule over a *gorm.DB.
+// Expressions name a table and one or more columns, for example
+// "not_exists:users,phone,email": the value matches when any listed column
+// equals it. Absent and zero values are skipped so presence stays the job of
+// required, and a query failure surfaces as *validator.RuleError rather
+// than as a field failure.
 package gormrules
 
 import (
@@ -13,10 +17,13 @@ import (
 	"github.com/libtnb/validator"
 )
 
-// ErrNilDB reports that New received no database.
+// ErrNilDB is returned by New when db is nil.
 var ErrNilDB = errors.New("gormrules: nil database")
 
-// New constructs a Validator with exists and not_exists rules.
+// New constructs a Validator that has the exists and not_exists rules in
+// addition to whatever options configure; the rules run their queries with
+// the validation's context. Returns ErrNilDB for a nil db and any error
+// validator.New reports for the options.
 func New(db *gorm.DB, options ...validator.Option) (*validator.Validator, error) {
 	if db == nil {
 		return nil, ErrNilDB
@@ -29,10 +36,13 @@ func New(db *gorm.DB, options ...validator.Option) (*validator.Validator, error)
 var identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Exists validates that a value exists in one of the given table columns.
+// It is registered by New and exported so a custom Validator can reuse it
+// through validator.WithFallibleRules.
 type Exists struct {
 	db *gorm.DB
 }
 
+// Signature returns "exists".
 func (r *Exists) Signature() string {
 	return "exists"
 }
@@ -42,8 +52,12 @@ func (r *Exists) Message() string {
 	return "The {field} does not exist."
 }
 
+// CheckArgs rejects, at compile time, an expression without a table and at
+// least one column, or with a name that is not a plain SQL identifier.
 func (r *Exists) CheckArgs(args []string) error { return checkArgs(args) }
 
+// Validate counts matching rows; a query error is returned as-is and the
+// validator reports it as a *validator.RuleError.
 func (r *Exists) Validate(f *validator.Field) (bool, error) {
 	count, skip, err := countInTable(r.db, f)
 	if err != nil {
@@ -53,11 +67,14 @@ func (r *Exists) Validate(f *validator.Field) (bool, error) {
 }
 
 // NotExists validates that a value does not exist in any of the given table
-// columns.
+// columns, the usual uniqueness check on registration forms. It is
+// registered by New and exported so a custom Validator can reuse it through
+// validator.WithFallibleRules.
 type NotExists struct {
 	db *gorm.DB
 }
 
+// Signature returns "not_exists".
 func (r *NotExists) Signature() string {
 	return "not_exists"
 }
@@ -67,8 +84,12 @@ func (r *NotExists) Message() string {
 	return "The {field} already exists."
 }
 
+// CheckArgs rejects, at compile time, an expression without a table and at
+// least one column, or with a name that is not a plain SQL identifier.
 func (r *NotExists) CheckArgs(args []string) error { return checkArgs(args) }
 
+// Validate counts matching rows; a query error is returned as-is and the
+// validator reports it as a *validator.RuleError.
 func (r *NotExists) Validate(f *validator.Field) (bool, error) {
 	count, skip, err := countInTable(r.db, f)
 	if err != nil {

@@ -24,7 +24,11 @@ var (
 	regexCacheLen atomic.Int64
 )
 
-// IsEmpty reports the zero/empty value for omitempty semantics.
+// IsEmpty reports whether v is absent or the empty value of its kind, the
+// omitempty semantics the built-in rules share: nil, "", 0, false, an empty
+// string, collection or channel, a nil pointer or func, and a zero time.Time.
+// A non-time struct is never empty, so its rules still run. Custom rules use
+// it to let empty values through and leave presence to required.
 func IsEmpty(v any) bool {
 	if v == nil {
 		return true
@@ -32,7 +36,8 @@ func IsEmpty(v any) bool {
 	return isEmptyV(reflect.ValueOf(v))
 }
 
-// IsEmptyValue is the reflect.Value form of IsEmpty.
+// IsEmptyValue is IsEmpty for a reflect.Value such as the result of
+// Field.Reflect or Field.SiblingValue; an invalid Value is empty.
 func IsEmptyValue(rv reflect.Value) bool { return isEmptyV(rv) }
 
 func isEmptyV(rv reflect.Value) bool {
@@ -111,14 +116,17 @@ func parseNumericString(s string) (float64, bool) {
 		return 0, false
 	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+	if err != nil {
+		return 0, false
+	}
+	if math.IsInf(f, 0) || math.IsNaN(f) {
 		return 0, false
 	}
 	return f, true
 }
 
 func validDecimal(s string) bool {
-	i := 0
+	var i int
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i++
 	}
@@ -247,6 +255,9 @@ func cmpLenArg(n int, arg string) (int, bool) {
 	return cmp.Compare(float64(n), t), true
 }
 
+// compileRegex serves the generic regex path (a pattern that reached
+// evaluation without leafCompiler pre-compilation); failures are cached too
+// so a bad pattern is not recompiled on every value.
 func compileRegex(pattern string) (*regexp.Regexp, error) {
 	if v, ok := regexCache.Load(pattern); ok {
 		switch t := v.(type) {

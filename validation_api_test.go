@@ -131,7 +131,7 @@ func TestFallibleRuleOperationalError(t *testing.T) {
 
 func TestValidateRejectsNilContextWithoutConsumingValidation(t *testing.T) {
 	validation := MustValue("abc", "alpha")
-	if err := validation.Validate(nil); !errors.Is(err, ErrNilContext) {
+	if err := validation.Validate(nil); !errors.Is(err, ErrNilContext) { //nolint:staticcheck // a nil Context is the input under test
 		t.Fatalf("nil context error = %v", err)
 	}
 	if err := validation.Validate(t.Context()); err != nil {

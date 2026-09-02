@@ -19,7 +19,7 @@ func TestBindAndValidateAs(t *testing.T) {
 			map[string]any{"Email": "a@b.com", "Age": "42"},
 			map[string]string{"Email": "required && email", "Age": "required && numeric"},
 		)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		var u User
 		if err := vd.ValidateAs(context.Background(), &u); err != nil {
 			t.Fatalf("ValidateAs: %v", err)
@@ -42,7 +42,7 @@ func TestBindAndValidateAs(t *testing.T) {
 
 	t.Run("ValidateAs on failed validation errors", func(t *testing.T) {
 		vd := MustMap(map[string]any{"Email": "nope"}, map[string]string{"Email": "required && email"})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		var u User
 		if err := vd.ValidateAs(context.Background(), &u); err == nil {
 			t.Error("ValidateAs on failure should error")
@@ -95,13 +95,13 @@ func TestBindAndValidateAs(t *testing.T) {
 
 func TestVarAndPackageFuncs(t *testing.T) {
 	ok := MustValue("a@b.com", "required && email")
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid var should pass: %v", ok.Errors().All())
 	}
 
 	bad := MustValue("nope", "required && email")
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Fails() {
 		t.Error("invalid var should fail")
 	}
@@ -110,7 +110,7 @@ func TestVarAndPackageFuncs(t *testing.T) {
 		Name string `validate:"required"`
 	}
 	sv := MustNew(WithStrictRequired()).MustStruct(T{Name: ""})
-	sv.Validate(context.Background())
+	_ = sv.Validate(context.Background())
 	if !sv.Fails() {
 		t.Error("empty required name should fail under strict required")
 	}
@@ -144,7 +144,7 @@ func TestBindUntaggedFromStructSource(t *testing.T) {
 		Name  string
 	}
 	vd := MustStruct(Src{Email: "a@b.com", Name: "bob"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var d Dst
 	if err := vd.Bind(&d); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestBindUntaggedFields(t *testing.T) {
 		map[string]any{"Email": "a@b.com", "Name": "bob"},
 		map[string]string{"Email": "required && email"},
 	)
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var u User
 	if err := vd.ValidateAs(context.Background(), &u); err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestVarBindDoesNotFanValue(t *testing.T) {
 		Name  string
 	}
 	vd := MustValue("7", "numeric")
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var u User
 	_ = vd.ValidateAs(context.Background(), &u)
 	if u.Email != "" || u.Age != 0 || u.Name != "" {
@@ -230,7 +230,7 @@ func TestToTimeBindNoCrash(t *testing.T) {
 	completesWithin(t, "JSON timestamp number bind", func() {
 		var out T
 		vd := MustJSON(`{"When": 1700000000}`, map[string]string{})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		_ = vd.Bind(&out)
 	})
 	// a real date string still binds
@@ -350,7 +350,7 @@ func TestBindCompositeAndTime(t *testing.T) {
 // dotted names descend into nested map/JSON values (validation + bind).
 func TestNestedJSONLookupAndBind(t *testing.T) {
 	vd := MustJSON(`{"Inner":{"City":"LA"}}`, map[string]string{"Inner.City": "required && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Errors().Has("Inner.City") {
 		t.Errorf("nested JSON Inner.City should resolve and pass, got %v", vd.Errors().All())
 	}
@@ -468,7 +468,7 @@ func TestDashKeepsFieldBindableAndResolvable(t *testing.T) {
 		Internal string `validate:"-"`
 	}
 	vd := MustStruct(T{Email: "a@b.com", Internal: "keep-me"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf(`validate:"-" field must not be validated: %v`, vd.Errors().All())
 	}
@@ -486,12 +486,12 @@ func TestDashKeepsFieldBindableAndResolvable(t *testing.T) {
 		Echo   string `validate:"same:Secret"`
 	}
 	good := MustStruct(F{Secret: "x", Echo: "x"})
-	good.Validate(context.Background())
+	_ = good.Validate(context.Background())
 	if good.Fails() {
 		t.Errorf(`same:Secret should resolve a "-" field, got %v`, good.Errors().All())
 	}
 	mism := MustStruct(F{Secret: "x", Echo: "y"})
-	mism.Validate(context.Background())
+	_ = mism.Validate(context.Background())
 	if !mism.Fails() {
 		t.Error("mismatched same:Secret should fail")
 	}

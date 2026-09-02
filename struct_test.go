@@ -17,7 +17,7 @@ func TestStructValidate(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		vd := v.MustStruct(User{Email: "a@b.com", Age: 20})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("valid user should pass: %v", vd.Errors().All())
 		}
@@ -25,7 +25,7 @@ func TestStructValidate(t *testing.T) {
 
 	t.Run("invalid collects field errors", func(t *testing.T) {
 		vd := v.MustStruct(User{Email: "nope", Age: 10})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if !vd.Fails() {
 			t.Fatal("invalid user should fail")
 		}
@@ -36,7 +36,7 @@ func TestStructValidate(t *testing.T) {
 
 	t.Run("pointer to struct", func(t *testing.T) {
 		vd := v.MustStruct(&User{Email: "a@b.com", Age: 20})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("pointer struct should validate: %v", vd.Errors().All())
 		}
@@ -67,12 +67,12 @@ func TestEmbeddedFieldTagHonored(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(App{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("Config") {
 		t.Errorf("required on a nil embedded pointer must fail, got %v", vd.Errors().All())
 	}
 	ok := v.MustStruct(App{Config: &Config{Host: "h"}})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("present embedded pointer should pass, got %v", ok.Errors().All())
 	}
@@ -90,7 +90,7 @@ func TestUntaggedStructFieldResolvable(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(Payment{Card: &Card{Number: "4111"}})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("Method") {
 		t.Errorf("required_with must see the untagged struct field Card, got %v", vd.Errors().All())
 	}
@@ -102,7 +102,7 @@ func TestUntaggedStructFieldResolvable(t *testing.T) {
 	if err := hv.AddRules("Card", "required"); err != nil {
 		t.Fatal(err)
 	}
-	hv.Validate(context.Background())
+	_ = hv.Validate(context.Background())
 	if hv.Fails() {
 		t.Errorf("AddRules(required) on a present struct field must pass, got %v", hv.Errors().All())
 	}
@@ -120,7 +120,7 @@ func TestOpaqueStructFieldIsLeaf(t *testing.T) {
 	if err := vd.AddRules("At", "required"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("required on a present opaque struct must pass, got %v", vd.Errors().All())
 	}
@@ -167,7 +167,7 @@ func TestShadowedSubtreeNoGhosts(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(Outer{X: "visible"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Errors().Has("X.OnlyA") {
 		t.Errorf("rules on a shadowed subtree path must not run, got %v", vd.Errors().All())
 	}
@@ -197,7 +197,7 @@ func TestPruneKeepsNestedFieldsAfterDrop(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(top{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("Outer.N1") || !vd.Errors().Has("Outer.N2") {
 		t.Errorf("both nested fields must survive prune and validate, got %v", vd.Errors().All())
 	}
@@ -227,7 +227,7 @@ func TestAmbiguousPromotionDropped(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(Both{})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Errors().Has("Code") {
 		t.Errorf("an ambiguous promoted name must validate under neither rule set, got %v", vd.Errors().All())
 	}
@@ -239,7 +239,7 @@ func TestAmbiguousPromotionDropped(t *testing.T) {
 		Code string `validate:"notblank"`
 	}
 	sv := v.MustStruct(Shallow{})
-	sv.Validate(context.Background())
+	_ = sv.Validate(context.Background())
 	if !sv.Errors().Has("Code") {
 		t.Errorf("the shallow unambiguous Code must validate, got %v", sv.Errors().All())
 	}

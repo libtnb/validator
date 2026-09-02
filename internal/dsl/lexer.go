@@ -6,31 +6,47 @@ import (
 	"unicode/utf8"
 )
 
-// ParseError is a lexing/parsing failure with its position.
+// This file tokenizes rule expressions. Operators must be doubled (&&, ||):
+// a lone & or | is an error, so a regex alternation inside an argument is
+// never read as OR. Arguments follow a colon; ordinary rules split them on
+// top-level commas, raw-argument rules (regex) take the rest verbatim. Two
+// escape regimes apply: outside quotes a backslash protects only the
+// structural bytes \ " ( ) & | and comma, inside quotes only \" and \\, so
+// regex classes such as \d survive untouched.
+
+// ParseError is a lexing or parsing failure. Pos is the byte offset in the
+// expression where it was detected; Msg is human-readable.
 type ParseError struct {
 	Pos int
 	Msg string
 }
 
+// Error renders "dsl: <msg> at position <pos>".
 func (e *ParseError) Error() string {
 	return fmt.Sprintf("dsl: %s at position %d", e.Msg, e.Pos)
 }
 
-// IsRawArgFunc reports whether a rule reads its argument raw (one arg, commas literal).
+// IsRawArgFunc reports whether the named rule reads its argument raw: one
+// argument, commas literal, no splitting. The validator supplies one that
+// consults its registry; nil means DefaultIsRawArg.
 type IsRawArgFunc func(name string) bool
 
+// DefaultIsRawArg is the IsRawArgFunc used when none is given: regex and
+// not_regex take a raw pattern, every other rule gets comma-split arguments.
 func DefaultIsRawArg(name string) bool {
 	return name == "regex" || name == "not_regex"
 }
 
-// HasTopLevelOr reports whether input has a `||` outside parentheses.
-// Lex error yields true: safe to wrap a malformed expr before &&-joining.
+// HasTopLevelOr reports whether input has a || outside parentheses, which
+// tells the validator to parenthesize it before &&-joining. Input that does
+// not lex reports true, so a malformed expression is wrapped rather than
+// spliced.
 func HasTopLevelOr(input string, isRawArg IsRawArgFunc) bool {
 	toks, err := lex(input, isRawArg)
 	if err != nil {
 		return true
 	}
-	depth := 0
+	var depth int
 	for k := range toks {
 		switch toks[k].typ {
 		case tLParen:
@@ -55,11 +71,12 @@ func lex(input string, isRawArg IsRawArgFunc) ([]token, error) {
 		isRawArg = DefaultIsRawArg
 	}
 	var toks []token
-	i, n := 0, len(input)
+	var i int
+	n := len(input)
 	for i < n {
 		c := input[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+		case isSpaceByte(c):
 			i++
 		case c == '(':
 			toks = append(toks, token{typ: tLParen, pos: i})
@@ -71,19 +88,17 @@ func lex(input string, isRawArg IsRawArgFunc) ([]token, error) {
 			toks = append(toks, token{typ: tNot, pos: i})
 			i++
 		case c == '&':
-			if i+1 < n && input[i+1] == '&' {
-				toks = append(toks, token{typ: tAnd, pos: i})
-				i += 2
-			} else {
+			if !isOp(input, i, '&') {
 				return nil, &ParseError{Pos: i, Msg: "unexpected '&', did you mean '&&'"}
 			}
+			toks = append(toks, token{typ: tAnd, pos: i})
+			i += 2
 		case c == '|':
-			if i+1 < n && input[i+1] == '|' {
-				toks = append(toks, token{typ: tOr, pos: i})
-				i += 2
-			} else {
+			if !isOp(input, i, '|') {
 				return nil, &ParseError{Pos: i, Msg: "unexpected '|', did you mean '||'"}
 			}
+			toks = append(toks, token{typ: tOr, pos: i})
+			i += 2
 		case isIdentStart(c):
 			start := i
 			for i < n && isIdentChar(input[i]) {
@@ -125,7 +140,12 @@ func readArgs(input string, i int, raw bool) ([]string, int, error) {
 
 	if raw {
 		var b strings.Builder
-		i, protected, err := scanArg(input, i, n, &b)
+		i, protected, err := scanArg(
+			input,
+			i,
+			n,
+			&b,
+		)
 		if err != nil {
 			return nil, i, err
 		}
@@ -134,10 +154,10 @@ func readArgs(input string, i int, raw bool) ([]string, int, error) {
 
 	var args []string
 	var b strings.Builder
-	protected := 0 // builder length up to the end of the last quoted chunk
+	var protected int // builder length up to the end of the last quoted chunk
 	for i < n {
 		c := input[i]
-		if c == ')' || isOp(input, i, '&') || isOp(input, i, '|') {
+		if endsArg(input, i) {
 			break
 		}
 		if c == '&' || c == '|' {
@@ -156,12 +176,19 @@ func readArgs(input string, i int, raw bool) ([]string, int, error) {
 			i++
 			continue
 		}
-		if b.Len() == 0 && protected == 0 && isSpaceByte(c) {
+		atStart := b.Len() == 0 && protected == 0
+		if atStart && isSpaceByte(c) {
 			i++ // leading unquoted whitespace
 			continue
 		}
 		var err error
-		i, protected, err = scanChunk(input, i, n, &b, protected)
+		i, protected, err = scanChunk(
+			input,
+			i,
+			n,
+			&b,
+			protected,
+		)
 		if err != nil {
 			return nil, i, err
 		}
@@ -173,22 +200,35 @@ func readArgs(input string, i int, raw bool) ([]string, int, error) {
 // scanArg reads one raw argument verbatim (regex bodies keep a bare | or &;
 // only doubled operators or ')' terminate).
 func scanArg(input string, i, n int, b *strings.Builder) (int, int, error) {
-	protected := 0
+	var protected int
 	for i < n {
-		if input[i] == ')' || isOp(input, i, '&') || isOp(input, i, '|') {
+		if endsArg(input, i) {
 			break
 		}
-		if b.Len() == 0 && protected == 0 && isSpaceByte(input[i]) {
+		atStart := b.Len() == 0 && protected == 0
+		if atStart && isSpaceByte(input[i]) {
 			i++
 			continue
 		}
 		var err error
-		i, protected, err = scanChunk(input, i, n, b, protected)
+		i, protected, err = scanChunk(
+			input,
+			i,
+			n,
+			b,
+			protected,
+		)
 		if err != nil {
 			return i, protected, err
 		}
 	}
 	return i, protected, nil
+}
+
+// endsArg reports whether input[i] terminates an argument list: a close
+// paren or a doubled operator.
+func endsArg(input string, i int) bool {
+	return input[i] == ')' || isOp(input, i, '&') || isOp(input, i, '|')
 }
 
 func isSpaceByte(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }

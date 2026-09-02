@@ -2,7 +2,8 @@ package openapi
 
 import "slices"
 
-// Document is the generated OpenAPI 3.1 document.
+// Document is the generated OpenAPI 3.1 document, the subset of the
+// specification the Generator emits. It marshals with encoding/json.
 type Document struct {
 	OpenAPI    string              `json:"openapi"`
 	Info       Info                `json:"info"`
@@ -10,16 +11,18 @@ type Document struct {
 	Components *Components         `json:"components,omitempty"`
 }
 
-// Info identifies the API.
+// Info identifies the API by the title and version given to New.
 type Info struct {
 	Title   string `json:"title"`
 	Version string `json:"version"`
 }
 
-// PathItem maps a lowercase HTTP method to its operation.
+// PathItem maps a lowercase HTTP method ("get", "post", ...) to its
+// operation.
 type PathItem map[string]*Operation
 
-// Operation describes one HTTP operation.
+// Operation describes one HTTP operation: its parameters, optional request
+// body and responses keyed by status code or "default".
 type Operation struct {
 	Summary     string               `json:"summary,omitempty,omitzero"`
 	Tags        []string             `json:"tags,omitempty"`
@@ -28,7 +31,8 @@ type Operation struct {
 	Responses   map[string]*Response `json:"responses"`
 }
 
-// Parameter describes a path or query parameter.
+// Parameter describes a path or query parameter derived from a uri or query
+// struct tag; path parameters are always required.
 type Parameter struct {
 	Name     string  `json:"name"`
 	In       string  `json:"in"` // "path" or "query"
@@ -36,29 +40,33 @@ type Parameter struct {
 	Schema   *Schema `json:"schema,omitempty"`
 }
 
-// RequestBody describes a JSON request body.
+// RequestBody describes a JSON request body; Required is set when any body
+// property is required.
 type RequestBody struct {
 	Required bool                  `json:"required,omitempty,omitzero"`
 	Content  map[string]*MediaType `json:"content"`
 }
 
-// MediaType associates content with a schema.
+// MediaType associates a content type entry with its schema.
 type MediaType struct {
 	Schema *Schema `json:"schema,omitempty"`
 }
 
-// Response describes one HTTP response.
+// Response describes one HTTP response; Content is nil for NoBody.
 type Response struct {
 	Description string                `json:"description"`
 	Content     map[string]*MediaType `json:"content,omitempty"`
 }
 
-// Components contains reusable schemas.
+// Components holds the named schemas referenced by $ref, one per named
+// struct type reachable from the registered operations.
 type Components struct {
 	Schemas map[string]*Schema `json:"schemas,omitempty"`
 }
 
-// Schema is the JSON Schema subset used by both parameters and bodies.
+// Schema is the JSON Schema subset used for parameters, bodies and
+// components. Numeric bounds are pointers so that zero is distinguishable
+// from unset.
 type Schema struct {
 	Ref                  string             `json:"$ref,omitempty,omitzero"`
 	Type                 string             `json:"type,omitempty,omitzero"`

@@ -68,11 +68,9 @@ func (r *beforeOrEqualRule) Message() string {
 	return "The {field} must be a date before or equal to {0}."
 }
 
-// timeCompare three-way compares the field's time against the arg. An arg that
-// parses as a date is ALWAYS the literal bound — map/JSON keys are
-// user-controlled, so a sibling lookup first would let an attacker shadow a
-// hard-coded cutoff ("2026-01-01": ...) — otherwise it resolves as a sibling
-// field. Empty self passes (omitempty); an unparseable side fails closed.
+// timeCompare three-way compares the field's time against the bound named by
+// the argument (see timeBound). Empty self passes (omitempty); an unparseable
+// side fails closed.
 func timeCompare(f *Field, ok func(c int) bool) bool {
 	rv := f.Reflect()
 	if isEmptyV(rv) {
@@ -86,17 +84,27 @@ func timeCompare(f *Field, ok func(c int) bool) bool {
 	if !valid {
 		return false
 	}
-	var other time.Time
-	if lit, isLit := parseTimeLiteral(attrs[0]); isLit {
-		other = lit
-	} else if ov, found := crossSibling(f, attrs[0]); found {
-		if other, valid = timeValue(ov); !valid {
-			return false
-		}
-	} else {
+	other, valid := timeBound(f, attrs[0])
+	if !valid {
 		return false
 	}
 	return ok(self.Compare(other))
+}
+
+// timeBound resolves the rule argument. An arg that parses as a date is
+// ALWAYS the literal bound — map/JSON keys are user-controlled, so a sibling
+// lookup first would let an attacker shadow a hard-coded cutoff
+// ("2026-01-01": ...) — otherwise it names a sibling field whose value must
+// itself be a time.
+func timeBound(f *Field, arg string) (time.Time, bool) {
+	if lit, ok := parseTimeLiteral(arg); ok {
+		return lit, true
+	}
+	ov, found := crossSibling(f, arg)
+	if !found {
+		return time.Time{}, false
+	}
+	return timeValue(ov)
 }
 
 // timeValue extracts a time: time.Time as-is, strings/[]byte/integers via

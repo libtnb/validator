@@ -14,7 +14,15 @@ type filterSpec struct {
 	args []string
 }
 
-// AddFilters appends filters atomically; unknown filters leave the field unchanged.
+// AddFilters appends filters to field's chain. Each string is a "|"-separated
+// chain of names with optional ":"-arguments ("trim", "trim:xy", "int");
+// "\" escapes a separator. The whole chain is checked and an unknown filter
+// returns an error leaving the chain unchanged. Filters run at Validate,
+// before rules, and their output is what ValidateAs binds; a field with dive
+// rules is never filtered, because a scalar filter would stringify the
+// collection. Empty strings are skipped.
+//
+// Returns ErrValidated after Validate has run.
 func (vd *Validation) AddFilters(field string, filters ...string) error {
 	if err := vd.ensureMutable(); err != nil {
 		return err
@@ -41,7 +49,11 @@ func (vd *Validation) AddFilters(field string, filters ...string) error {
 	return nil
 }
 
-// RemoveFilters removes named filters from a field's chain.
+// RemoveFilters drops the named filters from field's chain, matching either
+// the name ("trim") or the full segment ("trim:xy"). An unknown field or no
+// names is a no-op; a chain that becomes empty loses its entry.
+//
+// Returns ErrValidated after Validate has run.
 func (vd *Validation) RemoveFilters(field string, filters ...string) error {
 	if err := vd.ensureMutable(); err != nil {
 		return err
@@ -65,7 +77,10 @@ func (vd *Validation) RemoveFilters(field string, filters ...string) error {
 	return nil
 }
 
-// ClearFilters drops a field's entire filter chain.
+// ClearFilters drops field's entire filter chain; an unknown field is a
+// no-op.
+//
+// Returns ErrValidated after Validate has run.
 func (vd *Validation) ClearFilters(field string) error {
 	if err := vd.ensureMutable(); err != nil {
 		return err
@@ -74,7 +89,8 @@ func (vd *Validation) ClearFilters(field string) error {
 	return nil
 }
 
-// Filters returns a defensive copy of the configured filter chains.
+// Filters returns a copy of the current field -> chain map. The map is never
+// nil and modifying it has no effect on the Validation.
 func (vd *Validation) Filters() map[string]string { return copyStrMap(vd.filters) }
 
 // prepareFilters computes values before parallel validation starts.
@@ -143,7 +159,7 @@ func joinFilter(existing, add string) string {
 	if existing == "" {
 		return add
 	}
-	n := 0
+	var n int
 	for i := len(existing) - 1; i >= 0 && existing[i] == '\\'; i-- {
 		n++
 	}
@@ -154,8 +170,8 @@ func joinFilter(existing, add string) string {
 }
 
 func removeFilterSegments(chain string, drop map[string]bool) string {
-	result := ""
-	start := 0
+	var result string
+	var start int
 	flush := func(end int) {
 		seg := strings.TrimSpace(chain[start:end])
 		if seg == "" {
@@ -198,7 +214,7 @@ func parseFilterChain(chain string) []filterSpec {
 	var specs []filterSpec
 	var name, arg strings.Builder
 	var args []string
-	inArgs := false
+	var inArgs bool
 
 	write := func(b byte) {
 		if inArgs {

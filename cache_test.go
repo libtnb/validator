@@ -13,7 +13,7 @@ func TestExprCacheBounded(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := len(*v.exprCache.m.Load()); got > maxExprCache {
+	if got := v.exprCache.len(); got > maxExprCache {
 		t.Errorf("exprCache grew to %d, exceeds bound %d", got, maxExprCache)
 	}
 }

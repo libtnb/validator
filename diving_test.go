@@ -22,7 +22,7 @@ func TestDivingNestedStruct(t *testing.T) {
 
 	t.Run("nested valid", func(t *testing.T) {
 		vd := v.MustStruct(User{Name: "alice", Address: Address{City: "NYC", Zip: "10001"}})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if vd.Fails() {
 			t.Errorf("valid nested struct should pass: %v", vd.Errors().All())
 		}
@@ -30,7 +30,7 @@ func TestDivingNestedStruct(t *testing.T) {
 
 	t.Run("nested failure uses dotted key", func(t *testing.T) {
 		vd := v.MustStruct(User{Name: "alice", Address: Address{City: "NYC", Zip: "bad"}})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if !vd.Fails() {
 			t.Fatal("invalid nested zip should fail")
 		}
@@ -51,13 +51,13 @@ func TestDivingNestedPointer(t *testing.T) {
 
 	// nil pointer: nested field absent, required fails
 	vd := v.MustStruct(Account{Profile: nil})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Fails() {
 		t.Errorf("nil nested pointer with required field should fail, got %v", vd.Errors().All())
 	}
 
 	ok := v.MustStruct(Account{Profile: &Profile{Bio: "hi"}})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("valid nested pointer should pass: %v", ok.Errors().All())
 	}
@@ -71,7 +71,7 @@ func TestDivingSelfReferential(t *testing.T) {
 	}
 	v := MustNew()
 	vd := v.MustStruct(Node{Name: "root"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("self-referential type should validate: %v", vd.Errors().All())
 	}
@@ -94,7 +94,7 @@ func TestDiveContainerAddRule(t *testing.T) {
 	if err := vd.AddRules("tags", "required"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	// required must apply to the container, not be demoted to elements
 	if !vd.Errors().Has("tags") {
 		t.Errorf("AddRule(required) should apply to the diving container, got %v", vd.Errors().All())
@@ -104,31 +104,31 @@ func TestDiveContainerAddRule(t *testing.T) {
 // A non-empty non-collection under dive must fail closed; empty/absent still skip via omitempty.
 func TestDiveNonCollectionFailsClosed(t *testing.T) {
 	bad := MustMap(map[string]any{"tags": "123"}, map[string]string{"tags": "required && dive && alpha"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Errors().Has("tags") {
 		t.Errorf("a non-empty scalar under dive must fail (it is not a collection), got %v", bad.Errors().All())
 	}
 
 	empty := MustMap(map[string]any{"tags": ""}, map[string]string{"tags": "dive && alpha"})
-	empty.Validate(context.Background())
+	_ = empty.Validate(context.Background())
 	if empty.Fails() {
 		t.Errorf("an empty value under dive must be skipped (omitempty), got %v", empty.Errors().All())
 	}
 
 	absent := MustMap(map[string]any{}, map[string]string{"tags": "dive && alpha"})
-	absent.Validate(context.Background())
+	_ = absent.Validate(context.Background())
 	if absent.Fails() {
 		t.Errorf("an absent field under dive must be skipped, got %v", absent.Errors().All())
 	}
 
 	// a real collection still validates element-wise
 	ok := MustMap(map[string]any{"tags": []any{"abc", "def"}}, map[string]string{"tags": "dive && alpha"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("a valid collection under dive must pass, got %v", ok.Errors().All())
 	}
 	ng := MustMap(map[string]any{"tags": []any{"abc", "1"}}, map[string]string{"tags": "dive && alpha"})
-	ng.Validate(context.Background())
+	_ = ng.Validate(context.Background())
 	if !ng.Errors().Has("tags[1]") {
 		t.Errorf("an invalid element under dive must still fail per-element, got %v", ng.Errors().All())
 	}
@@ -140,7 +140,7 @@ func TestDiveRecursivePointerNoHang(t *testing.T) {
 		type P *P
 		var p P
 		p = &p
-		MustValue(p, "dive && required").Validate(context.Background())
+		_ = MustValue(p, "dive && required").Validate(context.Background())
 	})
 }
 
@@ -150,7 +150,7 @@ func TestDiveMapNaNDeterministic(t *testing.T) {
 	var want map[string]map[string]string
 	for i := range 25 {
 		v := MustMap(map[string]any{"m": m}, map[string]string{"m": "dive && alpha"})
-		v.Validate(context.Background())
+		_ = v.Validate(context.Background())
 		got := v.Errors().All()
 		if len(got) != 2 {
 			t.Fatalf("expected 2 distinct error keys for 2 NaN entries, got %v", got)
@@ -200,7 +200,7 @@ func TestDiveMapValueTypeTiebreak(t *testing.T) {
 		m[math.NaN()] = t0          // time.Time passes date
 		m[math.NaN()] = t0.String() // its string form fails date
 		vd := MustMap(map[string]any{"m": m}, map[string]string{"m": "dive && date"})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		got := vd.Errors().All()
 		if len(got) != 1 {
 			t.Fatalf("expected exactly 1 dive error (the string value fails date), got %v", got)
@@ -224,7 +224,7 @@ func TestDiveContainerUsesRaw(t *testing.T) {
 	if err := vd.AddFilters("tags", "trim"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("tags") {
 		t.Error("required on an empty diving slice must fail even with a scalar filter configured (container must see the raw slice, not \"[]\")")
 	}
@@ -234,7 +234,7 @@ func TestDiveContainerUsesRaw(t *testing.T) {
 func TestDivePointerContainer(t *testing.T) {
 	emails := []any{"a@b.com", "nope"}
 	vd := MustMap(map[string]any{"emails": &emails}, map[string]string{"emails": "dive && email"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("emails[1]") {
 		t.Errorf("dive should deref a *[]T container and validate elements, got %v", vd.Errors().All())
 	}
@@ -251,7 +251,7 @@ func TestNestedDiveSingleError(t *testing.T) {
 // two distinct map keys formatting identically get distinct error keys.
 func TestMapDiveKeyCollision(t *testing.T) {
 	vd := MustMap(map[string]any{"scores": map[any]any{1: "9", "1": "8"}}, map[string]string{"scores": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	n := 0
 	for k := range vd.Errors().All() {
 		if strings.HasPrefix(k, "scores[") {
@@ -267,14 +267,14 @@ func TestMapDiveKeyCollision(t *testing.T) {
 func TestDiveMessageBaseAliasAndOverride(t *testing.T) {
 	v := MustNew(WithAttributes(map[string]string{"tags": "Labels"}))
 	vd := v.MustMap(map[string]any{"tags": []any{"ok", "9bad"}}, map[string]string{"tags": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if msg := vd.Errors().OneFor("tags[1]"); !strings.Contains(msg, "Labels[1]") {
 		t.Errorf("dive element message should use the base alias + index (Labels[1]), got %q", msg)
 	}
 
 	v2 := MustNew(WithMessages(map[string]string{"tags.alpha": "element is bad"}))
 	vd2 := v2.MustMap(map[string]any{"tags": []any{"9bad"}}, map[string]string{"tags": "dive && alpha"})
-	vd2.Validate(context.Background())
+	_ = vd2.Validate(context.Background())
 	if msg := vd2.Errors().OneFor("tags[0]"); msg != "element is bad" {
 		t.Errorf("a field-level override (tags.alpha) should apply to dive elements, got %q", msg)
 	}
@@ -291,7 +291,7 @@ func TestDiveMapNaNKeyNoPanic(t *testing.T) {
 		v := MustNew(opts...)
 		vd := v.MustMap(map[string]any{"scores": map[float64]string{nan: "x", 1.5: "y"}},
 			map[string]string{"scores": "dive && numeric"})
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		_ = vd.Fails()
 	}
 }
@@ -300,7 +300,7 @@ func TestDiveMapNaNKeyNoPanic(t *testing.T) {
 func TestDiveMessageFieldBeatsRule(t *testing.T) {
 	v := MustNew(WithMessages(map[string]string{"tags.alpha": "BASE", "alpha": "RULE"}))
 	vd := v.MustMap(map[string]any{"tags": []any{"9bad"}}, map[string]string{"tags": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("tags[0]"); got != "BASE" {
 		t.Errorf("base field-level override must beat rule-level for a dive element, got %q", got)
 	}
@@ -310,7 +310,7 @@ func TestDiveMessageFieldBeatsRule(t *testing.T) {
 func TestDiveMapKeyWithBracket(t *testing.T) {
 	v := MustNew(WithMessages(map[string]string{"m.alpha": "OVERRIDE"}))
 	vd := v.MustMap(map[string]any{"m": map[string]any{"a[b": "9"}}, map[string]string{"m": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if got := vd.Errors().OneFor("m[a[b]"); got != "OVERRIDE" {
 		t.Errorf("base override should apply despite '[' in the key, got %q", got)
 	}
@@ -324,7 +324,7 @@ func TestDiveMapNoDropOnMimicKey(t *testing.T) {
 	m[nan] = "9b"
 	m["NaN|float64"] = "9c" // mimics the synthesized label
 	vd := MustMap(map[string]any{"m": m}, map[string]string{"m": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	n := 0
 	for k := range vd.Errors().All() {
 		if strings.HasPrefix(k, "m[") {
@@ -340,7 +340,7 @@ func TestDiveMapNoDropOnMimicKey(t *testing.T) {
 func TestDiveMapDistinctTypes(t *testing.T) {
 	m := map[any]any{int(1): "9a", int64(1): "9b", "1": "9c"}
 	vd := MustMap(map[string]any{"m": m}, map[string]string{"m": "dive && alpha"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	n := 0
 	for k := range vd.Errors().All() {
 		if strings.HasPrefix(k, "m[") {
@@ -356,12 +356,12 @@ func TestDiveMapDistinctTypes(t *testing.T) {
 func TestDivePointerElements(t *testing.T) {
 	a, b := 5, 3
 	ok := MustMap(map[string]any{"nums": []*int{&a, &b}}, map[string]string{"nums": "dive && numeric && gte:1"})
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Errorf("dive should deref *int elements, got %v", ok.Errors().All())
 	}
 	bad := MustMap(map[string]any{"nums": []*int{&a}}, map[string]string{"nums": "dive && gte:100"})
-	bad.Validate(context.Background())
+	_ = bad.Validate(context.Background())
 	if !bad.Errors().Has("nums[0]") {
 		t.Error("dive element 5 should fail gte:100 after deref")
 	}
@@ -389,7 +389,7 @@ func TestDiveCrossFieldFastDiagParity(t *testing.T) {
 	} {
 		fast := validResult(t, v, c.data)
 		vd := v.MustStruct(c.data)
-		vd.Validate(context.Background())
+		_ = vd.Validate(context.Background())
 		if fast == vd.Fails() {
 			t.Errorf("%s: Valid()=%v but Validate().Fails()=%v — dive cross-field verdicts must agree", c.name, fast, vd.Fails())
 		}
@@ -409,7 +409,7 @@ func TestDiveConfirmedUsesContainerName(t *testing.T) {
 		t.Error("Valid: matching confirmation should pass")
 	}
 	vd := v.MustStruct(match)
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("Validate: matching confirmation should pass, got %v", vd.Errors().All())
 	}
@@ -419,7 +419,7 @@ func TestDiveConfirmedUsesContainerName(t *testing.T) {
 		t.Error("Valid: mismatched confirmation should fail")
 	}
 	bd := v.MustStruct(bad)
-	bd.Validate(context.Background())
+	_ = bd.Validate(context.Background())
 	if !bd.Fails() {
 		t.Error("Validate: mismatched confirmation should fail")
 	}
@@ -429,7 +429,7 @@ func TestDiveConfirmedUsesContainerName(t *testing.T) {
 		map[string]any{"pw": []string{"x"}, "pw[0]_confirmation": "x", "pw_confirmation": "DIFFERENT"},
 		map[string]string{"pw": "dive && confirmed"},
 	)
-	md.Validate(context.Background())
+	_ = md.Validate(context.Background())
 	if !md.Fails() {
 		t.Error("a flat key shaped like an internal element label must not satisfy confirmed")
 	}

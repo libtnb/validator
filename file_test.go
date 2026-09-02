@@ -197,17 +197,17 @@ func TestFileRulesEndToEnd(t *testing.T) {
 	}
 	v := MustNew()
 	good := v.MustStruct(&Upload{Avatar: makeFileHeader(t, "a.png", pngHead)})
-	good.Validate(context.Background())
+	_ = good.Validate(context.Background())
 	if good.Fails() {
 		t.Fatalf("valid upload failed: %v", good.Errors().All())
 	}
 	missing := v.MustStruct(&Upload{})
-	missing.Validate(context.Background())
+	_ = missing.Validate(context.Background())
 	if !missing.Fails() {
 		t.Fatal("nil *FileHeader must fail required")
 	}
 	badExt := v.MustStruct(&Upload{Avatar: makeFileHeader(t, "a.exe", pngHead)})
-	badExt.Validate(context.Background())
+	_ = badExt.Validate(context.Background())
 	if !badExt.Fails() {
 		t.Fatal(".exe must fail ext:png,jpg")
 	}

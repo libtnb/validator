@@ -16,7 +16,7 @@ func TestFiltersAppliedInValidate(t *testing.T) {
 	if err := vd.AddFilters("name", "trim", "lower"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("filtered value should pass alpha (got errors %v)", vd.Errors().All())
 	}
@@ -30,7 +30,7 @@ func TestFiltersAffectBind(t *testing.T) {
 	if err := vd.AddFilters("Name", "trim", "upper"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var f Form
 	if err := vd.ValidateAs(context.Background(), &f); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestFilterIntConversion(t *testing.T) {
 	if err := vd.AddFilters("Age", "int"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var f Form
 	if err := vd.Bind(&f); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestConcurrentFilters(t *testing.T) {
 	for i := range 64 {
 		_ = vd.AddFilters(fmt.Sprintf("f%02d", i), "trim", "lower")
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("filtered values should pass: %v", vd.Errors().All())
 	}
@@ -108,7 +108,7 @@ func TestFilteredTypedNilUnwrapped(t *testing.T) {
 	if err := vd.AddFilters("X", "r5nilslice"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Errorf("a filter returning a typed-nil slice must be unwrapped to nil before rules see it, got %v", vd.Errors().All())
 	}
@@ -143,7 +143,7 @@ func TestBindRawValidateAsFiltered(t *testing.T) {
 	}
 
 	raw := mk()
-	raw.Validate(context.Background())
+	_ = raw.Validate(context.Background())
 	var rb Form
 	if err := raw.Bind(&rb); err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestBindRawValidateAsFiltered(t *testing.T) {
 	}
 
 	flt := mk()
-	flt.Validate(context.Background())
+	_ = flt.Validate(context.Background())
 	var fb Form
 	if err := flt.ValidateAs(context.Background(), &fb); err != nil {
 		t.Fatal(err)
@@ -169,7 +169,7 @@ func TestFilterArgEscaping(t *testing.T) {
 	if err := vd.AddFilters("S", `trim:\,`); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var out struct{ S string }
 	if err := vd.ValidateAs(context.Background(), &out); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestAddFiltersEscapedJoin(t *testing.T) {
 	if err := vd.AddFilters("S", `trim:\`, "lower"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	var out struct{ S string }
 	if err := vd.ValidateAs(context.Background(), &out); err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestValidateAsDivingFieldFilter(t *testing.T) {
 	if err := vd.AddFilters("Tags", "trim"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Fatalf("dive validation should pass: %v", vd.Errors().All())
 	}
@@ -239,7 +239,7 @@ func TestFilterFailureSurfaces(t *testing.T) {
 	if err := vd.AddFilters("age", "int"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Errors().Has("age") {
 		t.Fatalf("a failing int filter must surface as a field error, got %v", vd.Errors().All())
 	}
@@ -258,7 +258,7 @@ func TestFilterFailureSurfaces(t *testing.T) {
 	if err := ok.AddFilters("age", "trim"); err != nil {
 		t.Fatal(err)
 	}
-	ok.Validate(context.Background())
+	_ = ok.Validate(context.Background())
 	if ok.Fails() {
 		t.Fatalf("trim + numeric should pass, got %v", ok.Errors().All())
 	}
@@ -303,7 +303,7 @@ func TestFilterSkipsAbsentValue(t *testing.T) {
 	if err := vd.AddFilters("Name", "trim"); err != nil {
 		t.Fatal(err)
 	}
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if vd.Fails() {
 		t.Fatalf("absent field must skip: %v", vd.Errors().All())
 	}
@@ -320,7 +320,7 @@ func TestFilterSkipsAbsentValue(t *testing.T) {
 	val := "  padded  "
 	pv := v.MustStruct(&Patch{Name: &val})
 	_ = pv.AddFilters("Name", "trim")
-	pv.Validate(context.Background())
+	_ = pv.Validate(context.Background())
 	var pdst Patch
 	if err := pv.ValidateAs(context.Background(), &pdst); err != nil {
 		t.Fatal(err)

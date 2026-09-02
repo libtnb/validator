@@ -22,7 +22,7 @@ func TestConcurrentValidation(t *testing.T) {
 		}
 	}
 	vd := v.MustMap(data, sigs)
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 
 	for i := range 50 {
 		f := fmt.Sprintf("f%02d", i)
@@ -46,10 +46,10 @@ func TestConcurrentMatchesSerial(t *testing.T) {
 	}
 
 	serial := MustNew().MustMap(data, sigs)
-	serial.Validate(context.Background())
+	_ = serial.Validate(context.Background())
 
 	parallel := MustNew(WithParallel(1)).MustMap(data, sigs)
-	parallel.Validate(context.Background())
+	_ = parallel.Validate(context.Background())
 
 	if serial.Errors().String() != parallel.Errors().String() {
 		t.Errorf("serial and parallel output differ:\n serial=%q\n parallel=%q", serial.Errors().String(), parallel.Errors().String())

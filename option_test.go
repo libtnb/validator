@@ -13,20 +13,20 @@ func TestWithStrictRequired(t *testing.T) {
 
 	// default: present-but-empty satisfies required
 	def := MustNew().MustMap(map[string]any{"a": ""}, map[string]string{"a": "required"})
-	def.Validate(ctx)
+	_ = def.Validate(ctx)
 	if def.Fails() {
 		t.Errorf("default required: present empty value should pass, got %v", def.Errors().All())
 	}
 
 	// strict: zero value fails required
 	strict := MustNew(WithStrictRequired()).MustMap(map[string]any{"a": ""}, map[string]string{"a": "required"})
-	strict.Validate(ctx)
+	_ = strict.Validate(ctx)
 	if !strict.Fails() {
 		t.Error("strict required: empty value should fail")
 	}
 
 	ok := MustNew(WithStrictRequired()).MustMap(map[string]any{"a": "x"}, map[string]string{"a": "required"})
-	ok.Validate(ctx)
+	_ = ok.Validate(ctx)
 	if ok.Fails() {
 		t.Errorf("strict required: non-zero value should pass, got %v", ok.Errors().All())
 	}
@@ -51,12 +51,12 @@ func TestStrictRequiredFamily(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sv := strict.MustMap(c.data, map[string]string{"level": c.sig})
-			sv.Validate(ctx)
+			_ = sv.Validate(ctx)
 			if !sv.Fails() {
 				t.Errorf("strict %s: zero value should fail when required", c.sig)
 			}
 			dv := def.MustMap(c.data, map[string]string{"level": c.sig})
-			dv.Validate(ctx)
+			_ = dv.Validate(ctx)
 			if dv.Fails() {
 				t.Errorf("default %s: present zero value should pass, got %v", c.sig, dv.Errors().All())
 			}
@@ -73,14 +73,14 @@ func TestWithPrivateFieldValidation(t *testing.T) {
 
 	// default: unexported fields are skipped
 	def := MustNew().MustStruct(withSecret{secret: "abc"})
-	def.Validate(ctx)
+	_ = def.Validate(ctx)
 	if def.Fails() {
 		t.Errorf("default: unexported field should be skipped, got %v", def.Errors().All())
 	}
 
 	// enabled: the unexported field is validated
 	priv := MustNew(WithPrivateFieldValidation()).MustStruct(withSecret{secret: "abc"})
-	priv.Validate(ctx)
+	_ = priv.Validate(ctx)
 	if !priv.Fails() {
 		t.Error("private-field validation should validate the unexported field")
 	}
@@ -89,7 +89,7 @@ func TestWithPrivateFieldValidation(t *testing.T) {
 func TestWithTransformFunc(t *testing.T) {
 	v := MustNew(WithTransformFunc(func(m string) string { return "[" + m + "]" }))
 	vd := v.MustMap(map[string]any{"x": "nope"}, map[string]string{"x": "email"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	got := vd.Errors().OneFor("x")
 	if !strings.HasPrefix(got, "[") || !strings.HasSuffix(got, "]") {
 		t.Errorf("TransformFunc should wrap the final message, got %q", got)
@@ -118,12 +118,12 @@ func TestCatalogGettersCopy(t *testing.T) {
 // IsEmpty covers complex, so strict required rejects a zero complex value.
 func TestStrictRequiredComplex(t *testing.T) {
 	zero := MustNew(WithStrictRequired()).MustValue(complex128(0), "required")
-	zero.Validate(context.Background())
+	_ = zero.Validate(context.Background())
 	if !zero.Fails() {
 		t.Error("strict required on a zero complex must fail")
 	}
 	nz := MustNew(WithStrictRequired()).MustValue(complex128(complex(1, 2)), "required")
-	nz.Validate(context.Background())
+	_ = nz.Validate(context.Background())
 	if nz.Fails() {
 		t.Error("strict required on a non-zero complex should pass")
 	}
@@ -137,12 +137,12 @@ func TestStrictRequiredZeroStruct(t *testing.T) {
 	}
 	sv := MustNew(WithStrictRequired())
 	zero := sv.MustStruct(Outer{})
-	zero.Validate(context.Background())
+	_ = zero.Validate(context.Background())
 	if !zero.Fails() {
 		t.Error("strict required on a zero struct field must fail")
 	}
 	nz := sv.MustStruct(Outer{I: Inner{X: 1}})
-	nz.Validate(context.Background())
+	_ = nz.Validate(context.Background())
 	if nz.Fails() {
 		t.Errorf("strict required on a non-zero struct field should pass, got %v", nz.Errors().All())
 	}
@@ -155,12 +155,12 @@ func TestStrictRequiredZeroArray(t *testing.T) {
 	}
 	sv := MustNew(WithStrictRequired())
 	zero := sv.MustStruct(T{})
-	zero.Validate(context.Background())
+	_ = zero.Validate(context.Background())
 	if !zero.Fails() {
 		t.Error("strict required on a zero array must fail")
 	}
 	nz := sv.MustStruct(T{A: [3]int{0, 0, 1}})
-	nz.Validate(context.Background())
+	_ = nz.Validate(context.Background())
 	if nz.Fails() {
 		t.Errorf("strict required on a non-zero array should pass, got %v", nz.Errors().All())
 	}
@@ -173,7 +173,7 @@ func TestOptionsMergeAndCopy(t *testing.T) {
 	v := MustNew(WithAttributes(attrs))
 	attrs["Name"] = "HACKED"
 	vd := v.MustMap(map[string]any{}, map[string]string{"Name": "required"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if msg := vd.Errors().OneFor("Name"); !strings.Contains(msg, "Naam") || strings.Contains(msg, "HACKED") {
 		t.Errorf("WithAttributes must copy the caller map; msg=%q", msg)
 	}
@@ -184,7 +184,7 @@ func TestOptionsMergeAndCopy(t *testing.T) {
 		WithAttributes(map[string]string{"B": "Bee"}),
 	)
 	vd2 := v2.MustMap(map[string]any{}, map[string]string{"A": "required", "B": "required"})
-	vd2.Validate(context.Background())
+	_ = vd2.Validate(context.Background())
 	if !strings.Contains(vd2.Errors().OneFor("A"), "Aye") || !strings.Contains(vd2.Errors().OneFor("B"), "Bee") {
 		t.Errorf("repeated WithAttributes must merge: A=%q B=%q", vd2.Errors().OneFor("A"), vd2.Errors().OneFor("B"))
 	}
@@ -207,7 +207,7 @@ func TestPrivateCompositeByValue(t *testing.T) {
 	v := MustNew(WithPrivateFieldValidation())
 	tok := "abc"
 	byVal := v.MustStruct(Account{token: &tok, labels: []string{"x"}})
-	byVal.Validate(context.Background())
+	_ = byVal.Validate(context.Background())
 	if byVal.Fails() {
 		t.Errorf("by-value unexported composite fields should read their values, got %v", byVal.Errors().All())
 	}
@@ -222,14 +222,14 @@ func TestWithTagName(t *testing.T) {
 
 	// custom tag "valid" is read: "1" is not alpha
 	vd := MustNew(WithTagName("valid")).MustStruct(user{Name: "1"})
-	vd.Validate(ctx)
+	_ = vd.Validate(ctx)
 	if !vd.Fails() {
 		t.Error(`WithTagName("valid") should read rules from the 'valid' tag`)
 	}
 
 	// default tag ignores 'valid', so no rules apply
 	def := MustNew().MustStruct(user{Name: "1"})
-	def.Validate(ctx)
+	_ = def.Validate(ctx)
 	if def.Fails() {
 		t.Errorf("default tag should ignore the 'valid' tag, got %v", def.Errors().All())
 	}
@@ -244,7 +244,7 @@ func TestWithTagNameFunc(t *testing.T) {
 		return f.Tag.Get("json")
 	}))
 	vd := v.MustStruct(user{FullName: "1"})
-	vd.Validate(context.Background())
+	_ = vd.Validate(context.Background())
 	if !vd.Fails() {
 		t.Fatal(`alpha should fail on "1"`)
 	}
