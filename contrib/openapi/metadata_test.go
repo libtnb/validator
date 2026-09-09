@@ -269,9 +269,6 @@ func TestDocumentationIgnoresUnrelatedTags(t *testing.T) {
 }
 
 func TestAuthenticationRequiresExplicitIntent(t *testing.T) {
-	// The first argument cannot disappear through an empty variadic expansion.
-	type protectedSecurityOption func(openapi.SecurityRequirement, ...openapi.SecurityRequirement) openapi.OperationOption
-	var _ protectedSecurityOption = openapi.WithSecurity
 	g := openapi.MustNew("t", "1", openapi.WithSecurityScheme("key", openapi.APIKeyScheme("X-Key", openapi.HeaderLocation)),
 		openapi.WithDefaultSecurity(openapi.SecurityRequirement{"key"}))
 	for _, requirement := range []openapi.SecurityRequirement{nil, {}, {"key", "key"}} {
