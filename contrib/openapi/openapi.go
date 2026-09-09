@@ -23,13 +23,15 @@ import (
 // Errors returned for invalid generator configuration and operations; they
 // are wrapped, so match them with errors.Is.
 var (
-	// ErrInvalidOption reports a nil option or an invalid option argument: an
-	// empty title or version, a nil validator or schema, an empty tag, or an
-	// empty response description.
+	// ErrInvalidOption reports nil options or invalid option arguments, including
+	// empty required text, nil schemas or invalid transforms, unsupported authentication,
+	// undefined or empty security requirements, malformed examples, duplicate or
+	// forbidden headers/parameters, and optional explicit path parameters.
 	ErrInvalidOption = errors.New("openapi: invalid option")
 	// ErrInvalidOperation reports an unusable Add call: an unknown method, a
 	// relative path or one with a query or fragment, no response, a duplicate
-	// response code, or a status outside 100..599.
+	// response code or operation ID, a status outside 100..599, a missing explicit
+	// path placeholder, or body metadata/examples on an operation without content.
 	ErrInvalidOperation = errors.New("openapi: invalid operation")
 	// ErrOperationExists reports an Add for a method and path already
 	// registered.
@@ -47,12 +49,14 @@ var noBodyType = reflect.TypeFor[NoBody]()
 // that flatten to the same name get numeric suffixes. It is not safe for
 // concurrent use.
 type Generator struct {
-	doc      *Document
-	v        *validator.Validator
-	named    map[reflect.Type]string
-	owner    map[string]reflect.Type
-	override map[reflect.Type]*Schema
-	rules    map[reflect.Type]map[string]validator.FieldRules
+	doc          *Document
+	v            *validator.Validator
+	named        map[reflect.Type]string
+	owner        map[string]reflect.Type
+	override     map[reflect.Type]*Schema
+	rules        map[reflect.Type]map[string]validator.FieldRules
+	transforms   map[reflect.Type]func(*Schema) error
+	operationIDs map[string]string
 }
 
 // Option configures a Generator during New; the first error aborts
@@ -90,11 +94,13 @@ func New(title, version string, opts ...Option) (*Generator, error) {
 				Schemas: map[string]*Schema{},
 			},
 		},
-		v:        validator.Default(),
-		named:    map[reflect.Type]string{},
-		owner:    map[string]reflect.Type{},
-		override: map[reflect.Type]*Schema{},
-		rules:    map[reflect.Type]map[string]validator.FieldRules{},
+		v:            validator.Default(),
+		named:        map[reflect.Type]string{},
+		owner:        map[string]reflect.Type{},
+		override:     map[reflect.Type]*Schema{},
+		rules:        map[reflect.Type]map[string]validator.FieldRules{},
+		transforms:   map[reflect.Type]func(*Schema) error{},
+		operationIDs: map[string]string{},
 	}
 	for i, opt := range opts {
 		if opt == nil {
@@ -103,6 +109,9 @@ func New(title, version string, opts ...Option) (*Generator, error) {
 		if err := opt(g); err != nil {
 			return nil, err
 		}
+	}
+	if err := validateSecurity(g.doc.Security, g.doc.Components.SecuritySchemes); err != nil {
+		return nil, err
 	}
 	return g, nil
 }
@@ -134,15 +143,25 @@ func WithSchema[T any](schema *Schema) Option {
 }
 
 type operationConfig struct {
-	summary   string
-	tags      []string
-	responses []responseConfig
+	operationID        string
+	description        string
+	deprecated         bool
+	security           []SecurityRequirement
+	parameters         []Parameter
+	requestDescription *string
+	requestRequired    *bool
+	requestExample     jsontext.Value
+	summary            string
+	tags               []string
+	responses          []responseConfig
 }
 
 type responseConfig struct {
 	code        string
 	description string
 	body        reflect.Type
+	example     jsontext.Value
+	headers     map[string]*Header
 }
 
 // OperationOption configures one Add call.
@@ -172,6 +191,8 @@ func WithTags(tags ...string) OperationOption {
 
 type responseOptions struct {
 	description string
+	example     jsontext.Value
+	headers     map[string]*Header
 }
 
 // ResponseOption configures one WithResponse or WithDefaultResponse entry.
@@ -218,8 +239,9 @@ func WithDefaultResponse[Body any](opts ...ResponseOption) OperationOption {
 //
 // Returns ErrInvalidOperation for a bad method, path or response set,
 // ErrOperationExists when the method and path are already registered,
-// ErrInvalidOption for a nil or failing option, and a wrapped error when a
-// type's validate tags do not compile.
+// ErrInvalidOption for invalid option arguments (including security references),
+// and a wrapped contextual error when a type's validate/openapi tags or schema
+// transform fail. Documentation tags do not constitute generator options.
 func (g *Generator) Add[Request any](method, path string, opts ...OperationOption) error {
 	method = strings.ToLower(strings.TrimSpace(method))
 	path = strings.TrimSpace(path)
@@ -242,6 +264,14 @@ func (g *Generator) Add[Request any](method, path string, opts ...OperationOptio
 	if len(config.responses) == 0 {
 		return fmt.Errorf("%w: at least one response is required", ErrInvalidOperation)
 	}
+	if config.operationID != "" {
+		if existing, duplicate := g.operationIDs[config.operationID]; duplicate {
+			return fmt.Errorf("%w: operation ID %q is already used by %s", ErrInvalidOperation, config.operationID, existing)
+		}
+	}
+	if err := validateSecurity(config.security, g.doc.Components.SecuritySchemes); err != nil {
+		return err
+	}
 	seenResponses := make(map[string]struct{}, len(config.responses))
 	for _, response := range config.responses {
 		if _, duplicate := seenResponses[response.code]; duplicate {
@@ -252,6 +282,8 @@ func (g *Generator) Add[Request any](method, path string, opts ...OperationOptio
 
 	tx := g.transaction()
 	operation := &Operation{
+		OperationID: config.operationID, Description: config.description,
+		Deprecated: config.deprecated, Security: cloneSecurity(config.security),
 		Summary:   config.summary,
 		Tags:      slices.Clone(config.tags),
 		Responses: make(map[string]*Response, len(config.responses)),
@@ -262,15 +294,44 @@ func (g *Generator) Add[Request any](method, path string, opts ...OperationOptio
 			return fmt.Errorf("%s %s: %w", method, path, err)
 		}
 	}
+	for _, parameter := range config.parameters {
+		if parameter.In == "path" && !strings.Contains(path, "{"+parameter.Name+"}") {
+			return fmt.Errorf("%w: path parameter %q has no matching placeholder", ErrInvalidOperation, parameter.Name)
+		}
+		index := slices.IndexFunc(operation.Parameters, func(existing *Parameter) bool {
+			return parameterKey(*existing) == parameterKey(parameter)
+		})
+		copy := new(parameter)
+		if index >= 0 {
+			operation.Parameters[index] = copy
+		} else {
+			operation.Parameters = append(operation.Parameters, copy)
+		}
+	}
+	if config.requestDescription != nil || config.requestRequired != nil || config.requestExample != nil {
+		if operation.RequestBody == nil {
+			return fmt.Errorf("%w: request metadata requires a JSON body", ErrInvalidOperation)
+		}
+		if config.requestDescription != nil {
+			operation.RequestBody.Description = *config.requestDescription
+		}
+		if config.requestRequired != nil {
+			operation.RequestBody.Required = *config.requestRequired
+		}
+		operation.RequestBody.Content["application/json"].Example = slices.Clone(config.requestExample)
+	}
 	for _, configured := range config.responses {
-		response := &Response{Description: configured.description}
+		response := &Response{Description: configured.description, Headers: cloneHeaders(configured.headers, make(map[*Schema]*Schema))}
+		if configured.body == noBodyType && configured.example != nil {
+			return fmt.Errorf("%w: response %s has no body for its example", ErrInvalidOperation, configured.code)
+		}
 		if configured.body != noBodyType {
 			schema, err := tx.schemaOf(configured.body)
 			if err != nil {
 				return fmt.Errorf("%s %s response %s: %w", method, path, configured.code, err)
 			}
 			response.Content = map[string]*MediaType{
-				"application/json": {Schema: schema},
+				"application/json": {Schema: schema, Example: slices.Clone(configured.example)},
 			}
 		}
 		operation.Responses[configured.code] = response
@@ -281,6 +342,9 @@ func (g *Generator) Add[Request any](method, path string, opts ...OperationOptio
 	}
 	tx.doc.Paths[path] = item
 	item[method] = operation
+	if config.operationID != "" {
+		tx.operationIDs[config.operationID] = method + " " + path
+	}
 	g.commit(tx)
 	return nil
 }
@@ -311,6 +375,7 @@ func (g *Generator) transaction() *Generator {
 		doc: &doc, v: g.v,
 		named: maps.Clone(g.named), owner: maps.Clone(g.owner),
 		override: maps.Clone(g.override), rules: maps.Clone(g.rules),
+		transforms: maps.Clone(g.transforms), operationIDs: maps.Clone(g.operationIDs),
 	}
 }
 
@@ -320,6 +385,8 @@ func (g *Generator) commit(tx *Generator) {
 	g.owner = tx.owner
 	g.override = tx.override
 	g.rules = tx.rules
+	g.transforms = tx.transforms
+	g.operationIDs = tx.operationIDs
 }
 
 func (g *Generator) request(method string, t reflect.Type, operation *Operation) error {
@@ -342,9 +409,14 @@ func (g *Generator) request(method string, t reflect.Type, operation *Operation)
 				return err
 			}
 			applyRules(schema, fieldRules.Rules)
+			if err := applyFieldDocumentation(schema, field.StructField); err != nil {
+				return err
+			}
 			operation.Parameters = append(operation.Parameters, &Parameter{
 				Name: name, In: "path", Required: true, Schema: schema,
+				Description: schema.Description, Deprecated: schema.Deprecated, Example: slices.Clone(schema.Example),
 			})
+			schema.Description, schema.Example, schema.Deprecated = "", nil, false
 			continue
 		}
 		if name, _, _ := strings.Cut(field.Tag.Get("query"), ","); name != "" && name != "-" {
@@ -353,9 +425,15 @@ func (g *Generator) request(method string, t reflect.Type, operation *Operation)
 				return err
 			}
 			required := applyRules(schema, fieldRules.Rules)
+			applyElementRules(schema, fieldRules.Element)
+			if err := applyFieldDocumentation(schema, field.StructField); err != nil {
+				return err
+			}
 			operation.Parameters = append(operation.Parameters, &Parameter{
 				Name: name, In: "query", Required: required, Schema: schema,
+				Description: schema.Description, Deprecated: schema.Deprecated, Example: slices.Clone(schema.Example),
 			})
+			schema.Description, schema.Example, schema.Deprecated = "", nil, false
 			continue
 		}
 		if !hasBody || field.name == "" {
@@ -372,9 +450,20 @@ func (g *Generator) request(method string, t reflect.Type, operation *Operation)
 			body.Required = append(body.Required, field.name)
 		}
 		applyElementRules(property, fieldRules.Element)
+		if err := applyFieldDocumentation(property, field.StructField); err != nil {
+			return err
+		}
 		body.Properties[field.name] = property
 	}
-	if hasBody && len(body.Properties) > 0 {
+	if hasBody && (len(body.Properties) > 0 || g.override[t] != nil || g.transforms[t] != nil) {
+		if override, ok := g.override[t]; ok {
+			body = cloneSchema(override)
+		} else {
+			body, err = g.transformSchema(t, body)
+			if err != nil {
+				return err
+			}
+		}
 		operation.RequestBody = &RequestBody{
 			Required: len(body.Required) > 0,
 			Content:  map[string]*MediaType{"application/json": {Schema: body}},
@@ -426,6 +515,8 @@ func responseOption[Body any](code string, status int, opts []ResponseOption) Op
 			code:        code,
 			description: config.description,
 			body:        derefType(reflect.TypeFor[Body]()),
+			example:     slices.Clone(config.example),
+			headers:     cloneHeaders(config.headers, make(map[*Schema]*Schema)),
 		})
 		return nil
 	}

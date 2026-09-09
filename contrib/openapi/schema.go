@@ -25,44 +25,53 @@ func (g *Generator) schemaOf(t reflect.Type) (*Schema, error) {
 		return cloneSchema(s), nil
 	}
 	if t == timeType {
-		return &Schema{Type: "string", Format: "date-time"}, nil
+		return g.transformSchema(t, &Schema{Type: "string", Format: "date-time"})
 	}
 	if t == rawMessageType {
-		return &Schema{}, nil // pass-through JSON: anything goes
+		return g.transformSchema(t, &Schema{}) // pass-through JSON: anything goes
 	}
 
 	switch t.Kind() {
 	case reflect.String:
-		return &Schema{Type: "string"}, nil
+		return g.transformSchema(t, &Schema{Type: "string"})
 	case reflect.Bool:
-		return &Schema{Type: "boolean"}, nil
+		return g.transformSchema(t, &Schema{Type: "boolean"})
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return &Schema{Type: "integer"}, nil
+		return g.transformSchema(t, &Schema{Type: "integer"})
 	case reflect.Float32, reflect.Float64:
-		return &Schema{Type: "number"}, nil
+		return g.transformSchema(t, &Schema{Type: "number"})
 	case reflect.Slice:
 		// encoding/json serializes byte slices as base64 strings, not arrays
 		if t.Elem().Kind() == reflect.Uint8 {
-			return &Schema{Type: "string", ContentEncoding: "base64"}, nil
+			return g.transformSchema(t, &Schema{Type: "string", ContentEncoding: "base64"})
 		}
 		items, err := g.schemaOf(t.Elem())
-		return &Schema{Type: "array", Items: items}, err
+		if err != nil {
+			return nil, err
+		}
+		return g.transformSchema(t, &Schema{Type: "array", Items: items})
 	case reflect.Array:
 		items, err := g.schemaOf(t.Elem())
-		return &Schema{Type: "array", Items: items}, err
+		if err != nil {
+			return nil, err
+		}
+		return g.transformSchema(t, &Schema{Type: "array", Items: items})
 	case reflect.Map:
 		value, err := g.schemaOf(t.Elem())
-		return &Schema{Type: "object", AdditionalProperties: value}, err
+		if err != nil {
+			return nil, err
+		}
+		return g.transformSchema(t, &Schema{Type: "object", AdditionalProperties: value})
 	case reflect.Struct:
 		// a struct that marshals itself (carbon.DateTime, ...) is a string
 		// on the wire unless overridden via WithSchema.
 		if t.Implements(marshalerType) || reflect.PointerTo(t).Implements(marshalerType) {
-			return &Schema{Type: "string"}, nil
+			return g.transformSchema(t, &Schema{Type: "string"})
 		}
 		return g.structRef(t)
 	default:
-		return &Schema{}, nil // interfaces, funcs: anything goes
+		return g.transformSchema(t, &Schema{}) // interfaces, funcs: anything goes
 	}
 }
 
@@ -125,9 +134,12 @@ func (g *Generator) structSchema(t reflect.Type) (*Schema, error) {
 			applyElementRules(prop, fr.Element)
 		}
 		s.Properties[bf.name] = prop
+		if err := applyFieldDocumentation(prop, bf.StructField); err != nil {
+			return nil, err
+		}
 	}
 
-	return s, nil
+	return g.transformSchema(t, s)
 }
 
 // bodyField is one json-visible field, with its full index path from the root
@@ -200,7 +212,14 @@ func componentName(t reflect.Type) string {
 		if j := strings.LastIndexByte(segment, '.'); j >= 0 {
 			segment = segment[j+1:]
 		}
-		b.WriteString(segment)
+		for _, r := range segment {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.' {
+				b.WriteRune(r)
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "Schema"
 	}
 	return b.String()
 }
@@ -233,6 +252,21 @@ func cloneSchemaWith(schema *Schema, seen map[*Schema]*Schema) *Schema {
 	seen[schema] = &clone
 	clone.Required = slices.Clone(schema.Required)
 	clone.Enum = slices.Clone(schema.Enum)
+	clone.Example = slices.Clone(schema.Example)
+	clone.Default = slices.Clone(schema.Default)
+	clone.Const = slices.Clone(schema.Const)
+	clone.Minimum = clonePointer(schema.Minimum)
+	clone.Maximum = clonePointer(schema.Maximum)
+	clone.ExclusiveMinimum = clonePointer(schema.ExclusiveMinimum)
+	clone.ExclusiveMaximum = clonePointer(schema.ExclusiveMaximum)
+	clone.MinLength = clonePointer(schema.MinLength)
+	clone.MaxLength = clonePointer(schema.MaxLength)
+	clone.MinItems = clonePointer(schema.MinItems)
+	clone.MaxItems = clonePointer(schema.MaxItems)
+	clone.Not = cloneSchemaWith(schema.Not, seen)
+	clone.AllOf = cloneSchemas(schema.AllOf, seen)
+	clone.AnyOf = cloneSchemas(schema.AnyOf, seen)
+	clone.OneOf = cloneSchemas(schema.OneOf, seen)
 	clone.Items = cloneSchemaWith(schema.Items, seen)
 	clone.AdditionalProperties = cloneSchemaWith(schema.AdditionalProperties, seen)
 	if schema.Properties != nil {
@@ -242,4 +276,22 @@ func cloneSchemaWith(schema *Schema, seen map[*Schema]*Schema) *Schema {
 		}
 	}
 	return &clone
+}
+
+func clonePointer[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	return new(*value)
+}
+
+func cloneSchemas(schemas []*Schema, seen map[*Schema]*Schema) []*Schema {
+	if schemas == nil {
+		return nil
+	}
+	clone := make([]*Schema, len(schemas))
+	for i, schema := range schemas {
+		clone[i] = cloneSchemaWith(schema, seen)
+	}
+	return clone
 }

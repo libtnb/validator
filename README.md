@@ -359,7 +359,9 @@ if err := validator.Check[Signup](); err != nil {
 Separate Go modules under `contrib/`, versioned against a published root release:
 
 - `github.com/libtnb/validator/contrib/openapi` generates OpenAPI 3.1
-  documents from request/response types and `validate` tags.
+  documents from request/response types and `validate` tags, with field descriptions,
+  typed examples, operation IDs, authentication schemes, and schema transforms.
+  See the [OpenAPI module guide](contrib/openapi/README.md).
 
   ```go
   g := openapi.MustNew("users", "1.0.0")
