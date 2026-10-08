@@ -42,7 +42,8 @@ func main() {
 - **Validation**: one input plus its rules; configure with `AddRules`, `AddFilters`, `AddMessages`, then `Validate(ctx)` once (later mutations return `ErrValidated`). Not safe for concurrent use.
 - **Expression DSL**: `!` > `&&` > `||`, parentheses, `rule:arg1,arg2` arguments (quotes and backslashes escape), `dive` for collection elements, `sometimes` to skip absent fields. `regex`/`not_regex` take one raw argument.
 - **Empty values pass** most rules; presence is `required` (presence only, or non-zero with `WithStrictRequired`), `filled`, `notblank`.
-- **Cross-field scoping**: a bare sibling name resolves in the same nested object first, then from the root; dotted names are absolute.
+- **Struct collections**: struct elements of slices, arrays and maps are validated against their own tags without `dive`, reported as `field[i].sub` / `field[key].sub`; nil pointer elements validate as the zero value.
+- **Cross-field scoping**: a bare sibling name resolves in the same nested object first, then from the root; dotted names are absolute; inside a struct collection element the element is the root.
 - **Filters**: `trim|lower|int` chains run before rules and feed `ValidateAs`; never applied to `dive` fields.
 - **Errors vs failures**: `*Errors` holds field failures; `*RuleError` means a rule could not complete and is never a field failure; `*RulesError` means an expression is invalid; `*BindError` means a conversion failed.
 

@@ -68,7 +68,7 @@ forms panic instead, for static, known-valid configuration.
 
 | Constructor | Input | Notes |
 | --- | --- | --- |
-| `Struct(data)` | Struct value or pointer | Rules come from `validate` tags. A nil pointer validates as the zero value; nested structs use dotted names; embedded structs promote their fields; `validate:"-"` excludes a subtree from validation but keeps it bindable. |
+| `Struct(data)` | Struct value or pointer | Rules come from `validate` tags. A nil pointer validates as the zero value; nested structs use dotted names; embedded structs promote their fields; struct elements of slices, arrays and maps are validated against their own tags as `field[i].sub` / `field[key].sub`; `validate:"-"` excludes a subtree from validation but keeps it bindable. |
 | `Valid(ctx, data)` | Struct value or pointer | Verdict only: stops at the first failing field, never applies filters, allocates nothing for built-in rules. |
 | `Map(data, rules)` | Any Go map | Non-string keys are rendered with `conv.ToString`; dotted rule names reach into nested maps. |
 | `JSON(data, rules)` | One JSON object (`[]byte` or `string`) | Integers keep their precision (`int64`/`uint64`); duplicate names, invalid UTF-8, trailing data and non-object roots are rejected. |
@@ -105,6 +105,12 @@ required && (email || regex:"^[a-z]+@example\\.com$")
   joined by `&&` on both sides, a trailing `dive` is an error, and a second
   `dive` inside the element rules is not supported. Element failures are
   reported as `field[i]` (slices, arrays) or `field[key]` (maps).
+- Struct elements need no `dive`: every element of a `[]T`, `[N]T`,
+  `map[K]T` or pointer-element collection of a struct `T` is validated
+  against `T`'s own tags, and failures are reported as `field[i].sub` or
+  `field[key].sub`. A nil pointer element validates as the zero value, the
+  collection's own rules (and any `dive` rules) still apply, and
+  `validate:"-"` on the collection skips its elements too.
 - `sometimes` on the top-level `&&` chain skips the field when it is absent
   (missing key, nil pointer), which suits PATCH inputs. It is rejected under
   `||`, `!` or `dive`.
@@ -189,6 +195,8 @@ matches the float `5` and `eq:0.10` matches `float32(0.1)`.
 Arguments name sibling fields. A bare name resolves among the field's
 siblings first (the same nested struct or map object), then from the root;
 dotted names are absolute; dive elements use their container's siblings.
+Inside a struct collection element the element is the root: names resolve
+among its own fields, never the enclosing struct's.
 Missing sibling arguments are rejected at construction because they would
 make the conditional rules pass vacuously.
 

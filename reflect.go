@@ -11,6 +11,8 @@ const maxDerefDepth = 32
 // mapKeyOrder is a deterministic total order over map entries (map iteration is randomized).
 type mapKeyOrder struct{ keyRepr, keyType, valRepr, valType string }
 
+func (a mapKeyOrder) keyOrder() mapKeyOrder { return a }
+
 func (a mapKeyOrder) less(b mapKeyOrder) bool {
 	if a.keyRepr != b.keyRepr {
 		return a.keyRepr < b.keyRepr

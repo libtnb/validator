@@ -23,51 +23,6 @@ import (
 
 var fieldPool = sync.Pool{New: func() any { return &Field{} }}
 
-// evalField is the slow path for rules mutated after construction: it splits
-// and compiles the expression on demand (cached) before evaluating it.
-func (vd *Validation) evalField(
-	ctx context.Context,
-	name string,
-	expr string,
-	dst []FieldError,
-) ([]FieldError, error) {
-	ds := vd.validator.splitDive(expr)
-	if ds.err != nil {
-		return dst, fmt.Errorf("validator: field %q: %w", name, ds.err)
-	}
-	if ds.nested {
-		return dst, fmt.Errorf("validator: field %q: multiple top-level dive", name)
-	}
-	var container, element *compiled
-	if ds.container != "" {
-		c, err := vd.validator.compile(ds.container)
-		if err != nil {
-			return dst, fmt.Errorf("validator: field %q: %w", name, err)
-		}
-		container = c
-	}
-	if ds.hasDive && ds.element != "" {
-		e, err := vd.validator.compile(ds.element)
-		if err != nil {
-			return dst, fmt.Errorf("validator: field %q: %w", name, err)
-		}
-		if e.sometimes {
-			return dst, fmt.Errorf("validator: field %q: %s", name, errSometimesInDive)
-		}
-		element = e
-	}
-	return vd.evalCompiledField(
-		ctx,
-		compiledField{
-			name:      name,
-			container: container,
-			element:   element,
-			hasDive:   ds.hasDive,
-		},
-		dst,
-	)
-}
-
 // evalCompiledField appends the field's failures to dst. Reflection panics
 // become execution errors.
 func (vd *Validation) evalCompiledField(
@@ -256,9 +211,8 @@ func (vd *Validation) evalDiveMap(
 	// runs only over failing entries, and only those need unique error keys.
 	var failed []mentry
 	for it := rv.MapRange(); it.Next(); {
-		k, v := it.Key(), it.Value()
 		// unwrap so rules see the pointee, matching every source
-		ev := unwrapValue(v)
+		ev := unwrapValue(it.Value())
 		passes, err := vd.exprPasses(
 			ctx,
 			name,
@@ -271,41 +225,14 @@ func (vd *Validation) evalDiveMap(
 		if passes {
 			continue
 		}
-		// value may be cyclic: use cycle-bounded conv.ToString
-		failed = append(failed, mentry{
-			mapKeyOrder: mapKeyOrder{
-				keyRepr: fmt.Sprintf("%v", k.Interface()),
-				keyType: dynType(k).String(),
-				valRepr: conv.ToString(v.Interface()),
-				valType: dynType(v).String(),
-			},
-			val: ev,
-		})
+		failed = append(failed, mentry{mapKeyOrder: mapKeyOrderOf(it.Key(), it.Value()), val: ev})
 	}
-	if len(failed) == 0 {
-		return dst, nil
-	}
-	formatCount := make(map[string]int, len(failed))
-	for i := range failed {
-		formatCount[failed[i].keyRepr]++
-	}
-	// total order makes suffixes iteration-order independent; only all-four-fields-equal (NaN) entries are unordered
-	sort.SliceStable(failed, func(a, b int) bool { return failed[a].less(failed[b].mapKeyOrder) })
-	used := make(map[string]bool, len(failed))
-	for _, e := range failed {
-		display := e.keyRepr
-		if formatCount[e.keyRepr] > 1 {
-			display = e.keyRepr + "|" + e.keyType
-		}
-		label := display
-		for n := 1; used[label]; n++ {
-			label = fmt.Sprintf("%s#%d", display, n)
-		}
-		used[label] = true
+	labels := mapFailureLabels(failed)
+	for i, e := range failed {
 		var err error
 		dst, err = vd.evalCompiled(
 			ctx,
-			name+"["+label+"]",
+			name+"["+labels[i]+"]",
 			name,
 			element,
 			e.val,
@@ -316,6 +243,49 @@ func (vd *Validation) evalDiveMap(
 		}
 	}
 	return dst, nil
+}
+
+// mapKeyOrderOf renders a map entry for deterministic ordering and labels;
+// the value may be cyclic, so it uses cycle-bounded conv.ToString.
+func mapKeyOrderOf(k, v reflect.Value) mapKeyOrder {
+	return mapKeyOrder{
+		keyRepr: fmt.Sprintf("%v", k.Interface()),
+		keyType: dynType(k).String(),
+		valRepr: conv.ToString(v.Interface()),
+		valType: dynType(v).String(),
+	}
+}
+
+// mapFailureLabels sorts failing map entries into a total order and returns
+// their unique error labels in that order: the rendered key, qualified by its
+// type when two keys render alike and numbered when still equal. The total
+// order makes labels independent of map iteration; only entries equal in all
+// four fields (NaN keys) stay unordered.
+func mapFailureLabels[E interface{ keyOrder() mapKeyOrder }](failed []E) []string {
+	if len(failed) == 0 {
+		return nil
+	}
+	sort.SliceStable(failed, func(a, b int) bool { return failed[a].keyOrder().less(failed[b].keyOrder()) })
+	formatCount := make(map[string]int, len(failed))
+	for i := range failed {
+		formatCount[failed[i].keyOrder().keyRepr]++
+	}
+	labels := make([]string, len(failed))
+	used := make(map[string]bool, len(failed))
+	for i := range failed {
+		order := failed[i].keyOrder()
+		display := order.keyRepr
+		if formatCount[order.keyRepr] > 1 {
+			display = order.keyRepr + "|" + order.keyType
+		}
+		label := display
+		for n := 1; used[label]; n++ {
+			label = fmt.Sprintf("%s#%d", display, n)
+		}
+		used[label] = true
+		labels[i] = label
+	}
+	return labels
 }
 
 // validFast is Valid's verdict-only pass: it stops at the first failing
@@ -342,14 +312,20 @@ func (vd *Validation) validFast(ctx context.Context) (ok bool, err error) {
 				return false, err
 			}
 		}
-		return true, nil
-	}
-	// slow path (AddRules-mutated): split+compile per field on demand
-	for name, expr := range vd.rules {
-		if strings.TrimSpace(expr) == "" {
-			continue
+	} else {
+		// slow path (AddRules-mutated): split+compile per field on demand
+		for name, expr := range vd.rules {
+			if strings.TrimSpace(expr) == "" {
+				continue
+			}
+			passed, err := vd.fieldPasses(ctx, vd.validator.buildCompiledField(name, expr))
+			if err != nil || !passed {
+				return false, err
+			}
 		}
-		passed, err := vd.fieldPasses(ctx, vd.validator.buildCompiledField(name, expr))
+	}
+	for _, ef := range vd.elemFields() {
+		passed, err := vd.elemFieldPasses(ctx, ef)
 		if err != nil || !passed {
 			return false, err
 		}

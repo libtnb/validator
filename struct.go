@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -14,8 +15,9 @@ import (
 // names, embedded fields are promoted like Go selectors (shallower shadows
 // deeper, equal-depth collisions are unreachable), and every field is kept,
 // tagged or not, so cross-field rules and Bind can reach it. Rule-bearing
-// fields are precompiled into a name-sorted execution plan. structSource
-// reads values through the plan's index paths.
+// fields are precompiled into a name-sorted execution plan, and collection
+// fields whose struct elements carry rules are listed for elements.go.
+// structSource reads values through the plan's index paths.
 
 var timeType = reflect.TypeFor[time.Time]()
 
@@ -23,6 +25,7 @@ type fieldPlan struct {
 	name  string
 	index []int
 	rules string
+	elem  reflect.Type // struct element type of a slice, array or map field
 	leaf  bool
 	dead  bool // ambiguous promotion: unreachable via Go selectors, pruned
 }
@@ -30,10 +33,13 @@ type fieldPlan struct {
 // structPlan caches a struct type's reflection plan; byName indexes ALL entries
 // (cross-field/binding reach untagged fields).
 type structPlan struct {
+	typ      reflect.Type
 	entries  []fieldPlan
 	byName   map[string]int
 	rules    map[string]string // field->expression; copy-on-write before mutation
 	execPlan []compiledField   // name-sorted
+	elems    []elemField       // name-sorted
+	deepErr  func() error      // invalid tags of the plan and its element types, once
 
 	ambiguous map[string]int // build-time: name -> depth of an ambiguous collision
 }
@@ -160,7 +166,7 @@ func (v *Validator) getStructPlan(t reflect.Type) *structPlan {
 }
 
 func (v *Validator) buildStructPlan(t reflect.Type) *structPlan {
-	sp := &structPlan{byName: make(map[string]int), ambiguous: map[string]int{}}
+	sp := &structPlan{typ: t, byName: make(map[string]int), ambiguous: map[string]int{}}
 	v.collectFields(
 		t,
 		nil,
@@ -179,6 +185,8 @@ func (v *Validator) buildStructPlan(t reflect.Type) *structPlan {
 		}
 	}
 	sp.execPlan = v.buildExecPlan(sp)
+	sp.elems = v.buildElemFields(sp)
+	sp.deepErr = sync.OnceValue(func() error { return v.planErrors(sp) })
 	return sp
 }
 
@@ -305,7 +313,11 @@ func (v *Validator) collectFields(
 		}
 
 		if !isStruct {
-			sp.put(fieldPlan{name: fullName, index: idx, rules: rules, leaf: true})
+			fp := fieldPlan{name: fullName, index: idx, rules: rules, leaf: true}
+			if !childSkip {
+				fp.elem = elementStruct(ft)
+			}
+			sp.put(fp)
 			continue
 		}
 		if seen[ft] || !v.hasCollectableField(ft, seen) {

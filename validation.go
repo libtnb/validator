@@ -39,6 +39,9 @@ type Validation struct {
 	errors     Errors
 	runtimeErr error
 	names      []string
+	// stack holds the collections and element pointers entered on the way to
+	// this element Validation, for element types that can contain themselves.
+	stack []visitKey
 
 	rulesShared     bool // rules and plan alias a cached snapshot; copy-on-write before mutation
 	filtersPrepared bool
@@ -145,28 +148,12 @@ func (vd *Validation) Validate(ctx context.Context) error {
 	slices.Sort(names)
 	vd.names = names
 
-	threshold := vd.validator.parallel
-	if threshold > 0 && len(names) >= threshold {
-		vd.validateParallel(ctx, names)
-		return vd.Err()
+	// Slow path: rules mutated after construction compile on demand (cached).
+	plan := make([]compiledField, len(names))
+	for i, name := range names {
+		plan[i] = vd.validator.buildCompiledField(name, vd.rules[name])
 	}
-
-	for _, name := range names {
-		before := len(vd.errors.items)
-		var err error
-		vd.errors.items, err = vd.evalField(
-			ctx,
-			name,
-			vd.rules[name],
-			vd.errors.items,
-		)
-		if err != nil {
-			vd.runtimeErr = errors.Join(vd.runtimeErr, err)
-		}
-		for j := before; j < len(vd.errors.items); j++ {
-			vd.errors.bases = appendGrown(vd.errors.bases, name)
-		}
-	}
+	vd.runPlan(ctx, plan)
 	return vd.Err()
 }
 
@@ -239,75 +226,81 @@ func (vd *Validation) ensureMutable() error {
 	return nil
 }
 
-// validateParallel: bounded workers pull fields off an atomic counter into
-// disjoint per-field result slots (append-unsafe shared store), merged sorted.
-func (vd *Validation) validateParallel(ctx context.Context, names []string) {
-	type result struct {
-		fields []FieldError
-		err    error
-	}
-	results := make([]result, len(names))
-	var next atomic.Int64
-	runWorkers(len(names), func() {
-		for {
-			i := int(next.Add(1)) - 1
-			if i >= len(names) {
-				return
-			}
-			results[i].fields, results[i].err = vd.evalField(
-				ctx,
-				names[i],
-				vd.rules[names[i]],
-				nil,
-			)
-		}
-	})
-	for i, result := range results {
-		vd.runtimeErr = errors.Join(vd.runtimeErr, result.err)
-		for _, e := range result.fields {
-			vd.errors.add(e, names[i])
-		}
-	}
-}
-
+// runPlan evaluates the rule fields and the element fields of the input in
+// name order, a field's own rules before its elements, fanning out above the
+// WithParallel threshold.
 func (vd *Validation) runPlan(ctx context.Context, plan []compiledField) {
+	elems := vd.elemFields()
 	threshold := vd.validator.parallel
-	if threshold > 0 && len(plan) >= threshold {
-		vd.runPlanParallel(ctx, plan)
+	if threshold > 0 && len(plan)+len(elems) >= threshold {
+		vd.runPlanParallel(ctx, plan, elems)
 		return
 	}
-	for _, cf := range plan {
-		before := len(vd.errors.items)
-		var err error
-		vd.errors.items, err = vd.evalCompiledField(ctx, cf, vd.errors.items)
-		vd.runtimeErr = errors.Join(vd.runtimeErr, err)
-		for j := before; j < len(vd.errors.items); j++ {
-			vd.errors.bases = appendGrown(vd.errors.bases, cf.name)
+	for i, j := 0, 0; i < len(plan) || j < len(elems); {
+		if j == len(elems) || i < len(plan) && plan[i].name <= elems[j].name {
+			before := len(vd.errors.items)
+			var err error
+			vd.errors.items, err = vd.evalCompiledField(ctx, plan[i], vd.errors.items)
+			vd.runtimeErr = errors.Join(vd.runtimeErr, err)
+			for k := before; k < len(vd.errors.items); k++ {
+				vd.errors.bases = appendGrown(vd.errors.bases, plan[i].name)
+			}
+			i++
+			continue
 		}
+		var err error
+		vd.errors.items, vd.errors.bases, err = vd.evalElemField(ctx, elems[j], vd.errors.items, vd.errors.bases)
+		vd.runtimeErr = errors.Join(vd.runtimeErr, err)
+		j++
 	}
 }
 
-func (vd *Validation) runPlanParallel(ctx context.Context, plan []compiledField) {
+// runPlanParallel: bounded workers pull fields and element fields off an
+// atomic counter into disjoint result slots (append-unsafe shared store),
+// merged back in runPlan's order.
+func (vd *Validation) runPlanParallel(ctx context.Context, plan []compiledField, elems []elemField) {
 	type result struct {
 		fields []FieldError
 		err    error
 	}
-	results := make([]result, len(plan))
+	type elemResult struct {
+		fields []FieldError
+		bases  []string
+		err    error
+	}
+	n := len(plan)
+	results := make([]result, n)
+	elemResults := make([]elemResult, len(elems))
 	var next atomic.Int64
-	runWorkers(len(plan), func() {
+	runWorkers(n+len(elems), func() {
 		for {
-			i := int(next.Add(1)) - 1
-			if i >= len(plan) {
+			k := int(next.Add(1)) - 1
+			switch {
+			case k < n:
+				results[k].fields, results[k].err = vd.evalCompiledField(ctx, plan[k], nil)
+			case k < n+len(elems):
+				r := &elemResults[k-n]
+				r.fields, r.bases, r.err = vd.evalElemField(ctx, elems[k-n], nil, nil)
+			default:
 				return
 			}
-			results[i].fields, results[i].err = vd.evalCompiledField(ctx, plan[i], nil)
 		}
 	})
-	for i, result := range results {
-		vd.runtimeErr = errors.Join(vd.runtimeErr, result.err)
-		for _, e := range result.fields {
-			vd.errors.add(e, plan[i].name)
+	for i, j := 0, 0; i < n || j < len(elems); {
+		if j == len(elems) || i < n && plan[i].name <= elems[j].name {
+			vd.runtimeErr = errors.Join(vd.runtimeErr, results[i].err)
+			for _, e := range results[i].fields {
+				vd.errors.add(e, plan[i].name)
+			}
+			i++
+			continue
 		}
+		r := elemResults[j]
+		vd.runtimeErr = errors.Join(vd.runtimeErr, r.err)
+		for k, e := range r.fields {
+			vd.errors.add(e, r.bases[k])
+		}
+		j++
 	}
 }
 

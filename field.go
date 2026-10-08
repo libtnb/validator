@@ -48,12 +48,15 @@ func (f *Field) Attrs() []string { return f.attrs }
 
 // Name returns the validation name a failure is reported under: the Go or
 // tag-derived name, dotted for nested struct fields, "field[i]" or
-// "field[key]" for a dive element, and "value" for Value inputs.
+// "field[key]" for a dive element, and "value" for Value inputs. Inside a
+// struct collection element it is relative to the element; failures are
+// reported with the "field[i]." prefix added.
 func (f *Field) Name() string { return f.name }
 
 // Root returns the whole input as T: the struct value (never its pointer) for
-// Struct inputs, map[string]any for Map, JSON and Values inputs, and the
-// value as given for Value inputs. ok is false when T does not match.
+// Struct inputs (the element itself inside a struct collection element),
+// map[string]any for Map, JSON and Values inputs, and the value as given for
+// Value inputs. ok is false when T does not match.
 func (f *Field) Root[T any]() (T, bool) {
 	value := f.data
 	if f.vd != nil {
@@ -76,7 +79,8 @@ func (f *Field) Context() context.Context {
 // SiblingValue resolves another field's current value for cross-field rules.
 // A bare name is looked up among the current field's siblings first (the
 // same nested struct or map object; for a dive element, the container's
-// siblings), then from the root; a dotted name is absolute. The relative
+// siblings), then from the root, which inside a struct collection element
+// is the element; a dotted name is absolute. The relative
 // step never resolves to the field itself. ok is false when the name is
 // unknown; Value inputs have no siblings.
 func (f *Field) SiblingValue(name string) (reflect.Value, bool) {

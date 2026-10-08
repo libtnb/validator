@@ -135,8 +135,9 @@ func (v *Validator) registerBuiltins() error {
 }
 
 // Check compiles every rule expression reachable from struct type T, nested
-// and embedded fields included, and reports each invalid tag as a *RulesError
-// joined into one error. Call it at start-up so a typo in a tag fails there
+// and embedded fields and struct collection elements included, and reports
+// each invalid tag as a *RulesError joined into one error; an element field
+// is named "field[].sub". Call it at start-up so a typo in a tag fails there
 // rather than on the first request. T must be a non-pointer struct type; any
 // other type is an error.
 func (v *Validator) Check[T any]() error {
@@ -158,13 +159,7 @@ func (v *Validator) CheckType(t reflect.Type) error {
 	if t.Kind() != reflect.Struct {
 		return errors.New("validator: CheckType requires a struct type")
 	}
-	var errs []error
-	for _, cf := range v.getStructPlan(t).execPlan {
-		if cf.buildErr != nil {
-			errs = append(errs, &RulesError{Field: cf.name, Err: cf.buildErr})
-		}
-	}
-	return errors.Join(errs...)
+	return v.getStructPlan(t).deepErr()
 }
 
 // Struct prepares a Validation whose rules come from data's struct tags. data
@@ -172,7 +167,11 @@ func (v *Validator) CheckType(t reflect.Type) error {
 // so required fields still fail. Fields are named by their Go name (or by
 // WithTagNameFunc), nested structs use dotted names, embedded structs promote
 // their fields, and a "-" tag excludes a field and its nested fields from
-// validation while keeping them bindable. The type's plan is built once and
+// validation while keeping them bindable. The struct elements of slice, array
+// and map fields are validated against their own type's tags and reported as
+// "field[i].sub" or "field[key].sub"; a nil pointer element validates as the
+// zero value, and cross-field rules inside an element resolve among that
+// element's fields. The type's plan is built once and
 // cached. Nothing is evaluated until Validate.
 //
 // Returns ErrInvalidInput when data is not a struct, and *RulesError values
@@ -184,7 +183,7 @@ func (v *Validator) Struct(data any) (*Validation, error) {
 	if sp == nil {
 		return nil, fmt.Errorf("%w: Struct requires a struct value", ErrInvalidInput)
 	}
-	if err := compiledFieldsError(sp.execPlan); err != nil {
+	if err := sp.deepErr(); err != nil {
 		return nil, err
 	}
 	vd.attachPlan(sp.rules, sp.execPlan)
@@ -220,7 +219,7 @@ func (v *Validator) Valid(ctx context.Context, data any) (bool, error) {
 		validationPool.Put(vd)
 		return false, fmt.Errorf("%w: Valid requires a struct value", ErrInvalidInput)
 	}
-	if err := compiledFieldsError(sp.execPlan); err != nil {
+	if err := sp.deepErr(); err != nil {
 		vd.reset()
 		validationPool.Put(vd)
 		return false, err
