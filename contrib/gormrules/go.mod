@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/libtnb/sqlite v1.2.2
-	github.com/libtnb/validator v0.5.0
+	github.com/libtnb/validator v0.6.0
 	gorm.io/gorm v1.31.2
 )
 
