@@ -910,7 +910,7 @@ func TestCheck(t *testing.T) {
 	}
 	type Bad struct {
 		A string `validate:"required && no_such_rule"`
-		B string `validate:"regex:\"[\""`
+		B string `validate:"regex:\"(\""`
 	}
 	err := Check[Bad]()
 	if err == nil {
