@@ -180,6 +180,7 @@ func TestTranslationCompleteness(t *testing.T) {
 		"Ko":     translations.Ko(),
 		"Es":     translations.Es(),
 		"Ru":     translations.Ru(),
+		"Vi":     translations.Vi(),
 	}
 	valid := map[string]bool{}
 	for _, r := range Rules() {

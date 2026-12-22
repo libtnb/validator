@@ -293,7 +293,7 @@ arguments and `{N+}` for the arguments from `N` on, comma-joined.
 
 - `WithMessages(map)`: keys are `"field.rule"` or `"rule"`; the specific key wins.
 - `WithTranslation(map)`: same keys, lower precedence. The `translations`
-  package ships `Es`, `Ja`, `Ko`, `Ru`, `ZhHans` and `ZhHant`.
+  package ships `Es`, `Ja`, `Ko`, `Ru`, `Vi`, `ZhHans` and `ZhHant`.
 - `WithAttributes(map)`: display names substituted for `{field}`.
 - `WithTranslator(fn)`: dynamic lookup by rule after the maps miss.
 - `WithTransformFunc(fn)`: post-processes every resolved message.
