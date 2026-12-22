@@ -8,6 +8,12 @@ Release notes for v0.4.3 and earlier are published on [GitHub Releases](https://
 
 ## [Unreleased]
 
+## [v0.6.1] - 2026-12-22
+
+### Added
+
+- Vietnamese message templates, `translations.Vi`.
+
 ## [v0.6.0] - 2026-10-08
 
 ### Changed
@@ -36,6 +42,7 @@ Release notes for v0.4.3 and earlier are published on [GitHub Releases](https://
 - `data.go` renamed to `bind.go`.
 - `runtime_error.go` merged into `errors.go`.
 
-[Unreleased]: https://github.com/libtnb/validator/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/libtnb/validator/compare/v0.6.1...HEAD
+[v0.6.1]: https://github.com/libtnb/validator/compare/v0.6.0...v0.6.1
 [v0.6.0]: https://github.com/libtnb/validator/compare/v0.5.0...v0.6.0
 [v0.5.0]: https://github.com/libtnb/validator/compare/v0.4.3...v0.5.0

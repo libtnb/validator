@@ -73,7 +73,7 @@ func main() {
 - `Filter` - `Signature()`, `Handle(val any, args ...string) (any, error)`.
 - `RuleError`, `RulesError`, `BindError` - typed errors with `Field` and `Err`; `Unwrap` exposes the sentinels.
 - `FieldRules`, `RuleInfo` - introspection output.
-- Subpackages: `is` (format predicates), `conv` (lossless conversions), `translations` (`Es`, `Ja`, `Ko`, `Ru`, `ZhHans`, `ZhHant`).
+- Subpackages: `is` (format predicates), `conv` (lossless conversions), `translations` (`Es`, `Ja`, `Ko`, `Ru`, `Vi`, `ZhHans`, `ZhHant`).
 
 ## Common Patterns
 
